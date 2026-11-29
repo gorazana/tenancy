@@ -1,0 +1,22 @@
+name: source handoff
+on:
+  push:
+    branches: ['work/core-v020-source-20261129']
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Archive the reviewed package source
+        run: git archive --format=tar.gz --output=tenancy-source.tar.gz b34271124e52420ca15bc574ccc825244c19be05
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tenancy-source
+          path: tenancy-source.tar.gz
+          retention-days: 1
