@@ -1,0 +1,42 @@
+package providers
+
+import (
+	"context"
+
+	"github.com/goravel/framework/contracts/foundation"
+	coreauthz "github.com/gorazana/core/authz"
+	corecontracts "github.com/gorazana/core/contracts"
+	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/module"
+	"github.com/gorazana/tenancy/http/controllers"
+	"github.com/gorazana/tenancy/usecases"
+)
+
+const SelfProfileControllerBinding = "tenancy.self_profile_controller"
+
+var selfProfilePermissions = []corecontracts.PermissionDefinition{
+	{Name: "tenancy.profile.view", Module: "tenancy", Description: "View the current tenant's profile"},
+	{Name: "tenancy.profile.update", Module: "tenancy", Description: "Update the current tenant's optional profile"},
+}
+
+func registerSelfProfile(app foundation.Application) {
+	module.TenantPermissions("tenancy", selfProfilePermissions...)
+	app.Singleton(SelfProfileControllerBinding, func(app foundation.Application) (any, error) {
+		admin, err := makeService[*usecases.Administration](app, AdministrationBinding)
+		if err != nil {
+			return nil, err
+		}
+		return &controllers.SelfProfileController{Profiles: usecases.SelfProfile{Profiles: admin}, Admin: admin}, nil
+	})
+}
+
+func bootSelfProfile(app foundation.Application, checker corecontracts.PermissionChecker, registry corecontracts.WorkspaceRegistry) error {
+	coreauthz.RegisterPermissions(app.MakeGate(), selfProfilePermissions, func(ctx context.Context) (uint, error) {
+		if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+			return 0, corehttp.ErrUnauthenticated
+		}
+		return corehttp.UserID(ctx)
+	}, checker, app.MakeLog())
+	return registry.Register(corecontracts.WorkspaceApp{Key: controllers.ProfileWorkspaceKey, Name: "tenancy.profile", Icon: "profile", Group: "organisation", Tone: "secondary", Order: 21,
+		Sections: []corecontracts.WorkspaceSection{{Key: "profile", Label: "tenancy.profile", Href: "/settings/profile", Glyph: "profile", Ability: "tenancy.profile.view"}}})
+}

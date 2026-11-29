@@ -1,0 +1,18 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  testbench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: package }
+      - uses: actions/checkout@v4
+        with: { repository: gorazana/testbench, path: testbench }
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.26.11' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: go install github.com/gzuidhof/tygo@latest
+      - run: ./testbench/testbench init
+      - run: ./testbench/testbench add package
+      - run: ./testbench/testbench test package
