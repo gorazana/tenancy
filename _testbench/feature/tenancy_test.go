@@ -5,19 +5,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/gorazana/tenancy/usecases"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"github.com/gorazana/tenancy/usecases"
 	"strings"
 	"testing"
 	"time"
 
+	"app/bootstrap"
 	"github.com/goravel/framework/contracts/database/driver"
 	"github.com/goravel/framework/contracts/route"
 	sqlitefacades "github.com/goravel/sqlite/facades"
-	"app/bootstrap"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	landlordmigrations "github.com/gorazana/tenancy/database/migrations/landlord"
@@ -328,45 +328,43 @@ func TestTenantIsolationTransfersDomainsAndExistingAuthentication(t *testing.T) 
 	tenantA.request("GET", "/api/me", "localhost", nil, 401)
 	tenantA.request("GET", "/api/me", "tenant-b.example.test", nil, 401)
 	tenantA.request("GET", "/api/admin/tenants", "tenant-a.example.test", nil, 401)
-	// Tenant data for the transfer checks: a declared tenant setting, served
-	// by the Settings module; owners receive its permissions explicitly.
-	for _, tenant := range []uint{a.ID, b.ID} {
-		if err := app.MakeArtisan().Call(fmt.Sprintf("settings:permissions --tenant=%d --grant-owner", tenant)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	set := func(client *apiClient, host, value string) {
+	// Core workspace preferences are declared tenant data. Exercise them through
+	// their real HTTP endpoints so the transfer checks need only the installed
+	// Core, Access and Tenancy modules.
+	setTheme := func(client *apiClient, host, value string) {
 		t.Helper()
-		client.request("PUT", "/api/settings", host, map[string]any{"key": "core.branding.palette", "value": value}, 204)
+		client.request("POST", "/workspace/theme", host, map[string]any{"theme": value}, 200)
 	}
-	check := func(client *apiClient, host, value string) {
+	checkTheme := func(client *apiClient, host, value string) {
 		t.Helper()
-		body := client.request("GET", "/api/settings", host, nil, 200)
+		body := client.request("GET", "/workspace/settings", host, nil, 200)
 		var result struct {
-			Settings []map[string]any `json:"settings"`
+			Data struct{ Theme string }
 		}
 		if err := json.Unmarshal(body, &result); err != nil {
 			t.Fatal(err)
 		}
-		found := false
-		for _, setting := range result.Settings {
-			if setting["key"] == "core.branding.palette" {
-				found = setting["value"] == value && setting["source"] == "tenant"
-			}
-		}
-		if !found {
-			t.Fatalf("tenant settings leaked or disappeared: %s", body)
+		if result.Data.Theme != value {
+			t.Fatalf("tenant %s workspace theme = %q, want %q: %s", host, result.Data.Theme, value, body)
 		}
 	}
-	set(tenantA, "tenant-a.example.test", "teal")
-	set(tenantB, "tenant-b.example.test", "rose")
+	setTheme(tenantA, "tenant-a.example.test", "dark")
+	setTheme(tenantB, "tenant-b.example.test", "light")
+	checkTheme(tenantA, "tenant-a.example.test", "dark")
+	checkTheme(tenantB, "tenant-b.example.test", "light")
 	admin.request("POST", fmt.Sprintf("/api/admin/tenants/%d/transfer", a.ID), "localhost", map[string]any{"connection": "tenant"}, 204)
 	assertTenantData(a.ID, "owner-a@example.test")
 	assertTenantData(b.ID, "owner-b@example.test")
 	tenantA = login("tenant-a.example.test", "owner-a@example.test")
-	check(tenantA, "tenant-a.example.test", "teal")
-	set(tenantA, "tenant-a.example.test", "green")
-	check(tenantB, "tenant-b.example.test", "rose")
+	checkTheme(tenantA, "tenant-a.example.test", "dark")
+	// Keep both stored values nondefault: losing a row must not satisfy a
+	// later assertion by falling back to the default system theme.
+	setTheme(tenantA, "tenant-a.example.test", "light")
+	checkTheme(tenantA, "tenant-a.example.test", "light")
+	checkTheme(tenantB, "tenant-b.example.test", "light")
+	setTheme(tenantB, "tenant-b.example.test", "dark")
+	checkTheme(tenantA, "tenant-a.example.test", "light")
+	checkTheme(tenantB, "tenant-b.example.test", "dark")
 	// Explicit owner role grants and password hashes move with the tenant.
 	profile := tenantA.request("GET", "/api/me", "tenant-a.example.test", nil, 200)
 	if !strings.Contains(string(profile), "owner-a@example.test") {
@@ -380,8 +378,8 @@ func TestTenantIsolationTransfersDomainsAndExistingAuthentication(t *testing.T) 
 	assertTenantData(a.ID, "owner-a@example.test")
 	assertTenantData(b.ID, "owner-b@example.test")
 	tenantA = login("tenant-a.example.test", "owner-a@example.test")
-	check(tenantA, "tenant-a.example.test", "green")
-	check(tenantB, "tenant-b.example.test", "rose")
+	checkTheme(tenantA, "tenant-a.example.test", "light")
+	checkTheme(tenantB, "tenant-b.example.test", "dark")
 	// A tenant password change renews the current session and revokes the
 	// user's other sessions in that tenant; the other tenant is untouched.
 	otherDevice := login("tenant-a.example.test", "owner-a@example.test")
@@ -431,7 +429,7 @@ func TestTenantIsolationTransfersDomainsAndExistingAuthentication(t *testing.T) 
 	assertTenantData(a.ID, "owner-a@example.test")
 	assertTenantData(b.ID, "owner-b@example.test")
 	tenantA = login("tenant-a.example.test", "owner-a@example.test")
-	check(tenantA, "tenant-a.example.test", "green")
+	checkTheme(tenantA, "tenant-a.example.test", "light")
 	if config.GetString("database.default") != "sqlite" {
 		t.Fatal("tenant transfer changed process-wide auth database")
 	}

@@ -1,18 +1,96 @@
 name: ci
 on: [push, pull_request]
+
+permissions:
+  contents: read
+
 jobs:
   testbench:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOPRIVATE: github.com/gorazana/*
+      GH_TOKEN: ${{ secrets.GORAZANA_READ_TOKEN }}
+      GIT_TERMINAL_PROMPT: '0'
     steps:
-      - uses: actions/checkout@v4
-        with: { path: package }
-      - uses: actions/checkout@v4
-        with: { repository: gorazana/testbench, path: testbench }
-      - uses: actions/setup-go@v5
-        with: { go-version: '1.26.11' }
-      - uses: actions/setup-node@v4
-        with: { node-version: '22' }
-      - run: go install github.com/gzuidhof/tygo@latest
-      - run: ./testbench/testbench init
-      - run: ./testbench/testbench add package
-      - run: ./testbench/testbench test package
+      - name: Check private repository access is configured
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo '::error::Set GORAZANA_READ_TOKEN with read access to core, testbench, defender and tenancy.'
+            exit 1
+          fi
+      - name: Check out this package
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: ${{ github.event.repository.name }}
+          persist-credentials: false
+      - name: Check out the companion package
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: gorazana/${{ github.event.repository.name == 'defender' && 'tenancy' || 'defender' }}
+          ref: main
+          path: ${{ github.event.repository.name == 'defender' && 'tenancy' || 'defender' }}
+          token: ${{ secrets.GORAZANA_READ_TOKEN }}
+          persist-credentials: false
+      - name: Check out Testbench
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: gorazana/testbench
+          ref: 7b64488d5ea124a20ac05cc144438db0fd85d939
+          path: testbench
+          token: ${{ secrets.GORAZANA_READ_TOKEN }}
+          persist-credentials: false
+      - name: Configure private Go module access
+        run: gh auth setup-git --hostname github.com
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: |
+            defender/go.sum
+            tenancy/go.sum
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: go install github.com/gzuidhof/tygo@v0.2.21
+      - name: Test the package independently
+        working-directory: ${{ github.event.repository.name }}
+        run: go test -count=1 ./...
+      - run: node --test testbench/materialize.test.mjs
+      - run: ./testbench/testbench init --version v0.1.0
+      - run: ./testbench/testbench add tenancy defender
+      - name: Install the smoke-test browser
+        working-directory: testbench/app
+        run: npx playwright install --with-deps chromium
+      - name: Seed an isolated smoke-test account
+        working-directory: testbench/app
+        run: |
+          test_password="$(openssl rand -base64 30)"
+          echo "::add-mask::$test_password"
+          echo "TESTBENCH_PASSWORD=$test_password" >> "$GITHUB_ENV"
+          echo 'TESTBENCH_EMAIL=smoke@example.test' >> "$GITHUB_ENV"
+          AUTH_SEED_EMAIL=smoke@example.test AUTH_SEED_NAME='Testbench smoke' AUTH_SEED_PASSWORD="$test_password" go run . artisan db:seed
+      - name: Verify the production login page and sign-in
+        env:
+          TENANT_LANDLORD_DOMAINS: 127.0.0.1,localhost
+        run: |
+          setsid ./testbench/testbench serve > testbench-serve.log 2>&1 &
+          serve_pid=$!
+          trap 'kill -- -"$serve_pid" 2>/dev/null || true' EXIT
+          python3 - <<'PY'
+          import time, urllib.request
+          for attempt in range(180):
+              try:
+                  with urllib.request.urlopen('http://127.0.0.1:3000/login', timeout=2) as response:
+                      if response.status == 200:
+                          break
+              except Exception:
+                  time.sleep(1)
+          else:
+              raise SystemExit('testbench serve did not expose /login')
+          PY
+          node testbench/login-smoke.mjs
+      - name: Run package Testbench gates against the production assets
+        run: ./testbench/testbench test '${{ github.event.repository.name }}'
+      - name: Print server diagnostics on failure
+        if: failure()
+        run: test ! -f testbench-serve.log || tail -n 100 testbench-serve.log

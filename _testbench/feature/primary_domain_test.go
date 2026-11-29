@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"app/bootstrap"
+	"app/tests/packages/tenancy/feature/fixture"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	landlordmigrations "github.com/gorazana/tenancy/database/migrations/landlord"
@@ -50,6 +51,7 @@ func TestTenantPrimaryDomain(t *testing.T) {
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
 	app := bootstrap.Boot()
+	fixture.InstallLocalisation(t, app)
 	if err := app.MakeArtisan().Call("migrate"); err != nil {
 		t.Fatal(err)
 	}

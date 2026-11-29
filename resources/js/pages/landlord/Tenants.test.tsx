@@ -308,10 +308,11 @@ describe('Tenants directory', () => {
       '/admin/tenants?q=old',
     )
   })
+  // Give the full DOM axe audit a bounded budget on constrained CI workers.
   it('has no automated accessibility violations in directory and drawer', async () => {
     const { container } = show({ drawer })
     const result = await axe.run(document.body)
     expect(result.violations).toEqual([])
     expect(inlineStyled(container)).toEqual([])
-  })
+  }, 15_000)
 })

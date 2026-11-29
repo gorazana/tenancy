@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/gorazana/core/http/featuretest"
+	"github.com/gorazana/core/http/inertiatest"
 	"image"
 	pngcodec "image/png"
 	"io"
@@ -15,13 +17,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"github.com/gorazana/core/http/featuretest"
-	"github.com/gorazana/core/http/inertiatest"
 	"strconv"
 	"strings"
 	"testing"
 
 	"app/bootstrap"
+	"app/tests/packages/tenancy/feature/fixture"
 	"github.com/gorazana/core/facades"
 )
 
@@ -62,6 +63,7 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
 	app := bootstrap.Boot()
+	fixture.InstallLocalisation(t, app)
 	if err := app.MakeArtisan().Call("migrate"); err != nil {
 		t.Fatal(err)
 	}

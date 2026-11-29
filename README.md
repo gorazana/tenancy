@@ -1,6 +1,13 @@
-# Gorazana tenancy
+# Gorazana Tenancy
 
-Standalone package; module key `tenancy`. Extracted from enterprise-starter main at d1e7d9d1. Application feature tests run via Gorazana Testbench.
+Standalone Go package `github.com/gorazana/tenancy`, extracted from
+`elcomware/enterprise-starter` main at `d1e7d9d1d755615f44a76e916f890f6414802610`.
+The module key remains `tenancy`; the package version is `0.1.0`.
+Core is pinned to `v0.1.0`, the main commit `48e9d7141283964807f0ce26586fb1c9eb9bd882`.
+
+The following guide describes the module inside a consuming application.
+Run application commands such as `go run . artisan ...` from that application's
+root (for development, `testbench/app`), rather than from this package.
 
 # Tenancy
 
@@ -1008,7 +1015,7 @@ curl -X POST "$APP_URL/api/admin/tenants/1/transfer" \
 ```
 
 Tenant settings (`/api/settings`) belong to the
-[Settings module](../settings/README.md).
+[Settings module](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/platform/settings/README.md).
 
 ## Permissions
 
@@ -1251,29 +1258,50 @@ binding constant from `core/contracts`; never import Tenancy.
 
 ## Testing
 
+Use Go 1.26.11, Node 22 and the existing Gorazana Testbench script. Configure
+Git authentication and `GOPRIVATE=github.com/gorazana/*` for these private repositories.
+
+From this package directory:
+
 ```bash
-go test ./core/facades ./modules/platform/tenancy/...
-go test ./modules/platform/tenancy/tests/feature/...
-npm test -- tenancy/resources/js
-sh scripts/audit-page-props.sh
+go test -count=1 ./...
 ```
 
-Use isolated databases and session storage for integration tests. Also run
-the existing Access integration checks.
+With sibling checkouts named `core`, `testbench`, `tenancy` and `defender`, run
+from their parent directory:
 
-- Presentation tests build the same view structs the handlers use.
-- React tests cover controls, accessibility, confirmation and upload
-  behaviour.
-- Native feature tests cover real isolated databases, CSRF, host scope and
-  password safety.
-- Retained-table tests use temporary SQLite stores. The WAL regression checks
-  committed table discovery, unchanged records/schema and main/WAL contents,
-  rejected data/schema writes, and unavailable coordination. It also observes
-  normal shared-memory sidecar creation. PostgreSQL tests for this diagnostic
-  cover profile materialization only; they do not connect to PostgreSQL.
-- `scripts/audit-page-props.sh` and the root npm checks cover safe projected
-  props and native authorisation and CSRF workflows. Browser visual,
-  interaction and tenant-history checks are tracked separately.
+```bash
+(cd testbench && ./testbench init --core ../core)
+./testbench/testbench add ./tenancy ./defender
+./testbench/testbench test ./tenancy
+./testbench/testbench serve
+```
+
+The script runs Go vet, standalone package tests, the application feature tests
+in `_testbench/`, and this package's Vitest suite. `serve` performs the production
+frontend build and serves the application at `http://127.0.0.1:3000`; `/login`
+is supplied by Defender. Go resolves each original checkout through an app-local
+`replace`; discovery and frontend tooling use refreshed ordinary-file snapshots.
+Package `go.mod` files contain no local replacement paths.
+
+Feature tests use temporary databases and session stores. Test-only adapters
+provide optional external contracts without installing the unrelated starter
+modules. The authentication, tenant isolation and transfer operations still run
+against the real Defender, Tenancy and Core implementation.
+
+The Calendar enrollment-marker integration retains its original conditional
+check and runs when the consuming app also installs Calendar. The background
+transfer fixture verifies the HTTP enqueue contract and executes Tenancy's real
+registered handler; the Jobs package owns durable queue/worker integration.
+
+### GitHub Actions
+
+The workflow checks out the companion package and Testbench, initializes Core
+`v0.1.0`, and runs the same script gates. Configure the repository or organization
+secret `GORAZANA_READ_TOKEN` with read access to `gorazana/core`,
+`gorazana/testbench`, `gorazana/defender` and `gorazana/tenancy`. The default
+per-repository Actions token cannot fetch these private sibling repositories.
+The workflow reports a missing credential as a failure before running its gates.
 
 ## Limitations
 
@@ -1297,16 +1325,16 @@ the existing Access integration checks.
 
 ## See also
 
-- [Access](../../identity/access/README.md): tenant accounts, roles and the
+- [Access](https://github.com/gorazana/defender): tenant accounts, roles and the
   permission installer
-- [Settings](../settings/README.md): tenant settings and `/api/settings`
-- [Licensing](../licensing/README.md): modules and features per tier
-- [Jobs](../jobs/README.md): background transfers
-- [Notifications](../../collaboration/notifications/README.md): mail
+- [Settings](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/platform/settings/README.md): tenant settings and `/api/settings`
+- [Licensing](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/platform/licensing/README.md): modules and features per tier
+- [Jobs](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/platform/jobs/README.md): background transfers
+- [Notifications](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/collaboration/notifications/README.md): mail
   providers for owner invitations
-- [Help](../../content/help/README.md): audience and guide contract
-- [Search](../../records/search/README.md): `SEARCH_CONCURRENCY`
-- [Module lifecycle](../../../core/module/README.md)
-- [Known limitations](../../../docs/known-limitations.md)
+- [Help](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/content/help/README.md): audience and guide contract
+- [Search](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/records/search/README.md): `SEARCH_CONCURRENCY`
+- [Module lifecycle](https://github.com/gorazana/core/blob/main/module/README.md)
+- [Known limitations](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/docs/known-limitations.md)
 
 List pagination uses the shared workspace page-size choices (10, 25, 50, 100) and remembers the account’s choice where the list supports pagination.

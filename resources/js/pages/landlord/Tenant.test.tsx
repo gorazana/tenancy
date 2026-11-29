@@ -352,22 +352,20 @@ describe('Tenant record', () => {
       screen.queryByRole('button', { name: /^Make primary:/ }),
     ).not.toBeInTheDocument()
   })
-  it('has no automated accessibility violations on each active tab', async () => {
-    for (const tab of [
-      'overview',
-      'profile',
-      'domains',
-      'people',
-      'database',
-      'lifecycle',
-    ]) {
-      const { container } = show({
-        tab,
-        database: tab === 'database' ? database : undefined,
-      })
-      expect((await axe.run(container)).violations).toEqual([])
-      cleanup()
-    }
+  it.each([
+    'overview',
+    'profile',
+    'domains',
+    'people',
+    'database',
+    'lifecycle',
+  ])('has no automated accessibility violations on the %s tab', async (tab) => {
+    const { container } = show({
+      tab,
+      database: tab === 'database' ? database : undefined,
+    })
+    expect((await axe.run(container)).violations).toEqual([])
+    cleanup()
   })
 })
 
