@@ -12,11 +12,15 @@ jobs:
       GOPRIVATE: github.com/gorazana/*
       GH_TOKEN: ${{ secrets.GORAZANA_READ_TOKEN }}
       GIT_TERMINAL_PROMPT: '0'
+      GOWORK: 'off'
+      GOMAXPROCS: '2'
+      GOFLAGS: '-p=2'
+      TESTBENCH_APP: .testbench/app
     steps:
       - name: Check private repository access is configured
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo '::error::Set GORAZANA_READ_TOKEN with read access to core, testbench, defender and tenancy.'
+            echo '::error::Set GORAZANA_READ_TOKEN with read access to core, defender and tenancy.'
             exit 1
           fi
       - name: Check out this package
@@ -32,12 +36,12 @@ jobs:
           path: ${{ github.event.repository.name == 'defender' && 'tenancy' || 'defender' }}
           token: ${{ secrets.GORAZANA_READ_TOKEN }}
           persist-credentials: false
-      - name: Check out Testbench
+      - name: Check out core
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          repository: gorazana/testbench
-          ref: 7b64488d5ea124a20ac05cc144438db0fd85d939
-          path: testbench
+          repository: gorazana/core
+          ref: cc42ed116b326fb1ab830a58f6cf5b772a4521f1
+          path: core
           token: ${{ secrets.GORAZANA_READ_TOKEN }}
           persist-credentials: false
       - name: Configure private Go module access
@@ -48,6 +52,7 @@ jobs:
           cache-dependency-path: |
             defender/go.sum
             tenancy/go.sum
+            core/go.sum
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
@@ -55,14 +60,18 @@ jobs:
       - name: Test the package independently
         working-directory: ${{ github.event.repository.name }}
         run: go test -count=1 ./...
-      - run: node --test testbench/materialize.test.mjs
-      - run: ./testbench/testbench init --version v0.1.0
-      - run: ./testbench/testbench add tenancy defender
+      - name: Verify the native Testbench commands
+        working-directory: core
+        run: go test -count=1 ./testbench ./internal/appinit
+      - run: go run github.com/gorazana/core/cmd/gorazana@cc42ed116b326fb1ab830a58f6cf5b772a4521f1 testbench init --core ./core
+      - run: go run github.com/gorazana/core/cmd/gorazana@cc42ed116b326fb1ab830a58f6cf5b772a4521f1 testbench add tenancy defender
+      - name: Run package gates before serving
+        run: go run github.com/gorazana/core/cmd/gorazana@cc42ed116b326fb1ab830a58f6cf5b772a4521f1 testbench test '${{ github.event.repository.name }}'
       - name: Install the smoke-test browser
-        working-directory: testbench/app
+        working-directory: .testbench/app
         run: npx playwright install --with-deps chromium
       - name: Seed an isolated smoke-test account
-        working-directory: testbench/app
+        working-directory: .testbench/app
         run: |
           test_password="$(openssl rand -base64 30)"
           echo "::add-mask::$test_password"
@@ -73,7 +82,7 @@ jobs:
         env:
           TENANT_LANDLORD_DOMAINS: 127.0.0.1,localhost
         run: |
-          setsid ./testbench/testbench serve > testbench-serve.log 2>&1 &
+          setsid go run github.com/gorazana/core/cmd/gorazana@cc42ed116b326fb1ab830a58f6cf5b772a4521f1 testbench serve > testbench-serve.log 2>&1 &
           serve_pid=$!
           trap 'kill -- -"$serve_pid" 2>/dev/null || true' EXIT
           python3 - <<'PY'
@@ -88,9 +97,17 @@ jobs:
           else:
               raise SystemExit('testbench serve did not expose /login')
           PY
-          node testbench/login-smoke.mjs
-      - name: Run package Testbench gates against the production assets
-        run: ./testbench/testbench test '${{ github.event.repository.name }}'
+          node core/testbench/login-smoke.mjs > testbench-login.json
+          python3 - <<'PY'
+          import json
+          with open('testbench-login.json') as result:
+              login = json.load(result)
+          assert login['labels']['email'] == 'Email address', login['labels']
+          submit = ' '.join(login['labels']['submit'].split())
+          assert submit in {'Sign in', 'Sign in →'}, login['labels']
+          print(json.dumps(login))
+          PY
       - name: Print server diagnostics on failure
         if: failure()
         run: test ! -f testbench-serve.log || tail -n 100 testbench-serve.log
+
