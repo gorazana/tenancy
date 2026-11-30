@@ -21,7 +21,6 @@ import (
 	"strings"
 	"testing"
 
-	"app/bootstrap"
 	"app/tests/packages/tenancy/feature/fixture"
 	"github.com/gorazana/core/facades"
 )
@@ -63,7 +62,7 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 		config.Add(key, value)
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
-	app := bootstrap.Boot()
+	app := fixture.Boot(t)
 	fixture.InstallLocalisation(t, app)
 	if err := app.MakeArtisan().Call("migrate"); err != nil {
 		t.Fatal(err)

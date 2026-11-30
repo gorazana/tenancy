@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"testing"
 
-	"app/bootstrap"
 	"app/tests/packages/tenancy/feature/fixture"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
@@ -19,7 +18,7 @@ import (
 // login route, concrete authentication package, or fabricated compatibility table.
 func TestAlternativeProviderTenantMembershipAndRealmIsolation(t *testing.T) {
 	t.Setenv("FAKEAUTH_TEST_ONLY", "1")
-	app := featuretest.BrowserFixture(t, bootstrap.Setup)
+	app := fixture.Browser(t)
 	identity, synthetic := fixture.Synthetic(t)
 	if !synthetic {
 		t.Skip("requires the independently installed synthetic identity provider")

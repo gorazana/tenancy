@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"testing"
 
-	"app/bootstrap"
 	"app/tests/packages/tenancy/feature/fixture"
 	"github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
@@ -14,7 +13,7 @@ import (
 
 func TestTenantCreatorCannotAssignAnotherOwner(t *testing.T) {
 	t.Setenv("FAKEAUTH_TEST_ONLY", "1")
-	app := featuretest.BrowserFixture(t, bootstrap.Setup)
+	app := fixture.Browser(t)
 	router, synthetic := fixture.LandlordRoute(t, app, featuretest.BrowserLandlordEmail)
 	operator := featuretest.New(t, router, "localhost")
 	if !synthetic {

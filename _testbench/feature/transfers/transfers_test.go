@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"app/bootstrap"
 	"app/tests/packages/tenancy/feature/fixture"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
@@ -43,7 +42,7 @@ func TestMoveStartedFromThePageDispatchesRegisteredJob(t *testing.T) {
 		config.Add(key, value)
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
-	app := bootstrap.Boot()
+	app := fixture.Boot(t)
 	fixture.InstallLocalisation(t, app)
 	for _, command := range []string{"migrate", "db:seed"} {
 		if err := app.MakeArtisan().Call(command); err != nil {

@@ -10,7 +10,7 @@ import (
 	_ "github.com/ncruces/go-sqlite3/driver"
 	_ "github.com/ncruces/go-sqlite3/embed"
 	"path/filepath"
-	"app/bootstrap"
+	fixture "app/tests/packages/tenancy/feature/fixture"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
@@ -86,7 +86,7 @@ func TestCalendarEnrollmentMarkerSurvivesVerifiedTenantCopy(t *testing.T) {
 	config.Add("app.env", "testing")
 	config.Add("database.default", "sqlite")
 	config.Add("database.connections.sqlite.database", filepath.Join(t.TempDir(), "bootstrap.sqlite"))
-	bootstrap.Boot()
+	fixture.Boot(t)
 	if !featuretest.ModuleInstalled("calendar") {
 		t.Skip("Calendar is required for the enrollment marker integration")
 	}

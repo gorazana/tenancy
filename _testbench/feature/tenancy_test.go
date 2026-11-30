@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"app/bootstrap"
+	fixture "app/tests/packages/tenancy/feature/fixture"
 	"github.com/goravel/framework/contracts/database/driver"
 	"github.com/goravel/framework/contracts/route"
 	sqlitefacades "github.com/goravel/sqlite/facades"
@@ -109,7 +109,7 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 		config.Add(key, value)
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
-	app := bootstrap.Boot()
+	app := fixture.Boot(t)
 	if !featuretest.ModuleInstalled("access") {
 		t.Skip("this integration exercises Defender's login cookies, password persistence and member schema; provider-independent Tenancy features run separately")
 	}
