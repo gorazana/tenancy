@@ -22,6 +22,7 @@ import (
 // TEN-01: each tenant has exactly one primary domain. A subprocess gives this
 // scenario its own application, as in TestLandlordBrowserAdministration.
 func TestTenantPrimaryDomain(t *testing.T) {
+	t.Setenv("FAKEAUTH_TEST_ONLY", "1")
 	const marker = "STARTER_TENANT_PRIMARY_DOMAIN_TEST"
 	if os.Getenv(marker) != "1" {
 		executable, err := os.Executable()
@@ -58,10 +59,15 @@ func TestTenantPrimaryDomain(t *testing.T) {
 	if err := app.MakeArtisan().Call("db:seed"); err != nil {
 		t.Fatal(err)
 	}
-	client := &apiClient{t: t, router: app.MakeRoute(), cookies: map[string]*http.Cookie{}}
-	client.request("GET", "/login", "localhost", nil, 200)
-	client.request("POST", "/api/login", "localhost", map[string]any{"email": "primary-domain@example.test", "password": password}, 200)
-	client.request("GET", "/api/me", "localhost", nil, 200)
+	router, synthetic := fixture.LandlordRoute(t, app, "primary-domain@example.test")
+	client := &apiClient{t: t, router: router, cookies: map[string]*http.Cookie{}}
+	if synthetic {
+		client.request("GET", "/api/admin/tenants", "localhost", nil, 200)
+	} else {
+		client.request("GET", "/login", "localhost", nil, 200)
+		client.request("POST", "/api/login", "localhost", map[string]any{"email": "primary-domain@example.test", "password": password}, 200)
+		client.request("GET", "/api/me", "localhost", nil, 200)
+	}
 	first := decodeTenant(t, client.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "First", "slug": "first"}, 201))
 	second := decodeTenant(t, client.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "Second", "slug": "second"}, 201))
 	pool, err := facades.Orm().DB()

@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/goravel/framework/contracts/database/orm"
@@ -67,14 +68,26 @@ func (r *Tenants) TenantDetails(ctx context.Context, id uint) (contracts.TenantD
 	for _, d := range domains {
 		result.Domains = append(result.Domains, mappers.DomainToDomain(d))
 	}
-	var operators []entities.Operator
-	if err = r.query(ctx).Model(&entities.Operator{}).Select("users.id", "users.name", "users.email").
-		Join("INNER JOIN tenant_landlord_access ON tenant_landlord_access.user_id = users.id").
-		Where("tenant_landlord_access.tenant_id = ?", id).Order("users.id").Get(&operators); err != nil {
+	var operatorIDs []uint
+	if err = r.query(ctx).Model(&entities.Membership{}).Where("tenant_id = ?", id).
+		Order("user_id").Pluck("user_id", &operatorIDs); err != nil {
 		return result, err
 	}
-	for _, o := range operators {
-		result.Operators = append(result.Operators, mappers.OperatorToDomain(o))
+	if len(operatorIDs) > 0 {
+		if r.accounts == nil {
+			return result, errors.New("tenancy requires the landlord account directory capability")
+		}
+		// One batch preserves membership order, includes suspended operators for
+		// administration, and omits deleted accounts without touching auth data.
+		accounts, err := r.accounts.LandlordAccountsByID(ctx, operatorIDs)
+		if err != nil {
+			return result, err
+		}
+		for _, userID := range operatorIDs {
+			if account, ok := accounts[userID]; ok && account.ID == userID {
+				result.Operators = append(result.Operators, domain.Operator{UserID: userID, Name: account.Name, Email: account.Email})
+			}
+		}
 	}
 	if tenant.TierCode != "" {
 		var tiers []entities.Tier

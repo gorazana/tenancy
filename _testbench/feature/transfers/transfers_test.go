@@ -28,10 +28,11 @@ const password = "Synthetic-transfer-fixture-618!"
 // request. The registered Tenancy handler performs the move afterward.
 // The capture dispatcher models the Jobs port; it does not test Jobs durability.
 func TestMoveStartedFromThePageDispatchesRegisteredJob(t *testing.T) {
+	t.Setenv("FAKEAUTH_TEST_ONLY", "1")
 	config := facades.Config()
 	directory := t.TempDir()
 	for key, value := range map[string]any{
-		"labels.product": "", "database.default": "sqlite", "database.connections.sqlite.database": filepath.Join(directory, "landlord.sqlite"),
+		"labels.product": "", "app.env": "testing", "database.default": "sqlite", "database.connections.sqlite.database": filepath.Join(directory, "landlord.sqlite"),
 		"session.default": "file", "session.files": filepath.Join(directory, "sessions"), "session.gc_interval": -1,
 		"hashing.bcrypt.rounds": 4, "AUTH_SEED_EMAIL": "platform@example.test", "AUTH_SEED_PASSWORD": password, "AUTH_SEED_NAME": "Platform operator",
 		"TENANT_SHARED_CONNECTION": "sqlite", "TENANT_LOCK_DIRECTORY": filepath.Join(directory, "locks"), "TENANT_DATABASE_DIRECTORY": filepath.Join(directory, "tenants"),
@@ -56,11 +57,18 @@ func TestMoveStartedFromThePageDispatchesRegisteredJob(t *testing.T) {
 	jobs := &captureDispatcher{}
 	controller.SetJobs(jobs)
 	t.Cleanup(func() { controller.SetJobs(nil) })
-	platform := featuretest.New(t, app.MakeRoute(), "localhost")
-	platform.Login("platform@example.test", password)
+	router, synthetic := fixture.LandlordRoute(t, app, "platform@example.test")
+	platform := featuretest.New(t, router, "localhost")
+	var operator uint
+	if synthetic {
+		platform.JSON("GET", "/api/admin/tenants", nil, 200)
+		operator = 41
+	} else {
+		platform.Login("platform@example.test", password)
+		operator = featuretest.ID(platform.JSON("GET", "/api/me", nil, 200)["data"])
+	}
 	// The one-second deadline exercises enqueueing a move, not schema setup.
 	// Provision through the same real use case outside that HTTP deadline.
-	operator := featuretest.ID(platform.JSON("GET", "/api/me", nil, 200)["data"])
 	if operator == 0 {
 		t.Fatal("missing fixture operator")
 	}

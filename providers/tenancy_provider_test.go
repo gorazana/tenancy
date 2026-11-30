@@ -7,7 +7,37 @@ import (
 	"testing"
 
 	foundationmock "github.com/goravel/framework/mocks/foundation"
+	corecontracts "github.com/gorazana/core/contracts"
 )
+
+func TestLandlordBindingRequiresDirectoryCapability(t *testing.T) {
+	app := foundationmock.NewApplication(t)
+	// A legacy email-only account port cannot authorize memberships.
+	app.On("Make", corecontracts.LandlordAccountsBinding).Return(struct{ corecontracts.LandlordAccounts }{}, nil).Once()
+	directory, err := makeService[corecontracts.LandlordAccountDirectory](app, corecontracts.LandlordAccountsBinding)
+	var mismatch *BindingTypeError
+	if directory != nil || !errors.As(err, &mismatch) {
+		t.Fatalf("missing account directory capability accepted: %v, %v", directory, err)
+	}
+}
+
+func TestIdentityRequirementsAreProviderNeutral(t *testing.T) {
+	relationship := (&TenancyProvider{}).Relationship()
+	for _, name := range relationship.Dependencies {
+		if strings.HasPrefix(name, "access.") {
+			t.Fatalf("provider depends on a concrete authentication module: %s", name)
+		}
+	}
+	for _, required := range []string{corecontracts.LandlordAccountsBinding, corecontracts.TenantAccountsBinding, corecontracts.CurrentIdentityBinding, corecontracts.PermissionCheckerBinding} {
+		found := false
+		for _, dependency := range relationship.Dependencies {
+			found = found || dependency == required
+		}
+		if !found {
+			t.Errorf("missing identity requirement %s", required)
+		}
+	}
+}
 
 func TestMakeServiceRejectsMismatchedBinding(t *testing.T) {
 	for _, tc := range []struct {
@@ -17,6 +47,7 @@ func TestMakeServiceRejectsMismatchedBinding(t *testing.T) {
 	}{
 		{name: "wrong type", value: "synthetic-secret-must-not-appear", actual: "string"},
 		{name: "nil value", value: nil, actual: "<nil>"},
+		{name: "typed nil value", value: (*strings.Reader)(nil), actual: "*strings.Reader"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := foundationmock.NewApplication(t)

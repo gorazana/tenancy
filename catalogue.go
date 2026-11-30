@@ -9,7 +9,7 @@ import (
 func catalogueMetadata() module.CatalogueMetadata {
 	return module.CatalogueMetadata{
 		Area:         "platform",
-		Version:      "0.1.0",
+		Version:      "0.2.0",
 		Starter:      ">=1.0.0",
 		DefaultGroup: "platform",
 		Summary:      "Tenant domains, tiers, access, provisioning and database placement or transfers.",
@@ -130,6 +130,7 @@ func catalogueMetadata() module.CatalogueMetadata {
 		SoftBindings: []string{
 			corecontracts.AuditWriterBinding,
 			corecontracts.JobDispatcherBinding,
+			corecontracts.TenantPermissionsBinding,
 		},
 		Retainable: true,
 	}

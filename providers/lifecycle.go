@@ -16,7 +16,7 @@ import (
 )
 
 func (p *TenancyProvider) registerLifecycle() {
-	module.Migrations("tenancy", module.FeatureMigrations, &migrations.CreateLandlordTenancyTables{}, &migrations.AddLandlordAdministrationMetadata{}, &migrations.CreateTenantProfiles{}, &migrations.CreateTenantDatabases{}, &migrations.AddTenantDatabaseServers{}, &migrations.AddTenantPrimaryDomains{}, &migrations.CreateTenantRestoreClaims{}, &migrations.AddTenantPurpose{})
+	module.Migrations("tenancy", module.FeatureMigrations, &migrations.CreateLandlordTenancyTables{}, &migrations.AddLandlordAdministrationMetadata{}, &migrations.CreateTenantProfiles{}, &migrations.CreateTenantDatabases{}, &migrations.AddTenantDatabaseServers{}, &migrations.AddTenantPrimaryDomains{}, &migrations.CreateTenantRestoreClaims{}, &migrations.AddTenantPurpose{}, &migrations.DetachLandlordAccounts{})
 	module.Seeders("tenancy", module.CatalogueSeeds, &seeders.PermissionSeeder{Definitions: p.Permissions})
 	module.Seeders("tenancy", module.EntrySeeds, &seeders.DatabaseSeeder{Permissions: p.Permissions})
 	module.Commands("tenancy", &console.Migrate{}, &console.Transfer{}, &console.Databases{}, &console.Create{}, &console.Permissions{})

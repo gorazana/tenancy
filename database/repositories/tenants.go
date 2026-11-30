@@ -10,6 +10,7 @@ import (
 	"github.com/goravel/framework/contracts/database/orm"
 	"github.com/goravel/framework/database/db"
 
+	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/database/entities"
 	"github.com/gorazana/tenancy/database/mappers"
@@ -20,8 +21,9 @@ import (
 // entities and mappers. INSERT … ON CONFLICT statements stay native (Exec)
 // because the builder cannot express them.
 type Tenants struct {
-	query  func(context.Context) orm.Query
-	shared string
+	query    func(context.Context) orm.Query
+	shared   string
+	accounts corecontracts.LandlordAccountDirectory
 }
 
 var (
@@ -32,15 +34,35 @@ var (
 // NewTenants uses the landlord (default) ORM connection. No request ever
 // changes Goravel's process-wide default connection, including requests on
 // isolated tenant DBs.
-func NewTenants(database orm.Orm, sharedConnection string) (*Tenants, error) {
+func NewTenants(database orm.Orm, sharedConnection string, accounts corecontracts.LandlordAccountDirectory) (*Tenants, error) {
 	if database == nil || sharedConnection == "" {
 		return nil, domain.ErrInvalid
+	}
+	if accounts == nil {
+		return nil, errors.New("tenancy requires the landlord account directory capability")
 	}
 	config := database.Config()
 	if config.Driver != "SQLite" && config.Driver != "PostgreSQL" {
 		return nil, errors.New("unsupported landlord database driver")
 	}
-	return &Tenants{query: func(ctx context.Context) orm.Query { return database.WithContext(ctx).Query() }, shared: sharedConnection}, nil
+	return &Tenants{query: func(ctx context.Context) orm.Query { return database.WithContext(ctx).Query() }, shared: sharedConnection, accounts: accounts}, nil
+}
+
+// account reads only the provider's credential-free landlord projection. A
+// provider failure or a malformed projection never grants membership access.
+func (r *Tenants) account(ctx context.Context, id uint) (corecontracts.LandlordAccount, bool, error) {
+	if r.accounts == nil {
+		return corecontracts.LandlordAccount{}, false, errors.New("tenancy requires the landlord account directory capability")
+	}
+	if id == 0 {
+		return corecontracts.LandlordAccount{}, false, nil
+	}
+	accounts, err := r.accounts.LandlordAccountsByID(ctx, []uint{id})
+	if err != nil {
+		return corecontracts.LandlordAccount{}, false, err
+	}
+	account, exists := accounts[id]
+	return account, exists && account.ID == id, nil
 }
 
 // transaction runs fn in one landlord transaction.
@@ -91,15 +113,13 @@ func (r *Tenants) CreateTenant(ctx context.Context, in contracts.TenantInput, co
 	if len(connection) > 100 || connection != r.shared {
 		return nil, domain.ErrInvalid
 	}
+	if _, exists, err := r.account(ctx, ownerID); err != nil {
+		return nil, err
+	} else if !exists {
+		return nil, domain.ErrNotFound
+	}
 	var tenant *domain.Tenant
 	err = r.transaction(ctx, func(tx orm.Query) error {
-		exists, err := tx.Model(&entities.Operator{}).Where("id = ?", ownerID).Exists()
-		if err != nil {
-			return err
-		}
-		if !exists {
-			return domain.ErrNotFound
-		}
 		var tierActive bool
 		if in.TierCode != "" {
 			var tiers []entities.Tier
@@ -244,30 +264,39 @@ func (r *Tenants) IDsAfter(ctx context.Context, after uint, limit int) ([]uint, 
 	return ids, err
 }
 
-// activeIdentity limits landlord memberships to accounts that may still hold a
-// session; a deactivated operator keeps the row but loses its effect.
-const activeIdentity = "COALESCE(identity.status, 'active') = 'active'"
-
-// memberships joins landlord access rows to their (still existing) identity.
-const memberships = "INNER JOIN users AS identity ON identity.id = tenant_landlord_access.user_id"
-
 func (r *Tenants) ListForUser(ctx context.Context, userID uint) ([]domain.Tenant, error) {
+	account, exists, err := r.account(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !exists || account.Status != "active" {
+		return []domain.Tenant{}, nil
+	}
 	// (tenant_id, user_id) is the access key, so the join yields one row per tenant.
 	return r.list(ctx, r.query(ctx).Model(&entities.Tenant{}).Select("tenants.*").
-		Join("INNER JOIN tenant_landlord_access ON tenant_landlord_access.tenant_id = tenants.id").Join(memberships).
-		Where("tenant_landlord_access.user_id = ?", userID).Where(activeIdentity).Order("tenants.id"))
+		Join("INNER JOIN tenant_landlord_access ON tenant_landlord_access.tenant_id = tenants.id").
+		Where("tenant_landlord_access.user_id = ?", userID).Order("tenants.id"))
 }
 func (r *Tenants) IsMember(ctx context.Context, tenantID, userID uint) (bool, error) {
-	return r.query(ctx).Model(&entities.Membership{}).Join(memberships).
-		Where("tenant_landlord_access.tenant_id = ? AND tenant_landlord_access.user_id = ?", tenantID, userID).Where(activeIdentity).Exists()
+	account, exists, err := r.account(ctx, userID)
+	if err != nil || !exists || account.Status != "active" {
+		return false, err
+	}
+	return r.query(ctx).Model(&entities.Membership{}).
+		Where("tenant_id = ? AND user_id = ?", tenantID, userID).Exists()
 }
 func (r *Tenants) AddMember(ctx context.Context, tenantID, userID uint) error {
 	if userID == 0 || tenantID == 0 {
 		return domain.ErrInvalid
 	}
-	// INSERT SELECT validates both identities even when SQLite foreign keys are
-	// disabled; ON CONFLICT keeps it idempotent (not expressible by the builder).
-	result, err := r.query(ctx).Exec("INSERT INTO tenant_landlord_access (tenant_id,user_id) SELECT ?,? WHERE EXISTS (SELECT 1 FROM tenants WHERE id = ?) AND EXISTS (SELECT 1 FROM users WHERE id = ?) ON CONFLICT (tenant_id,user_id) DO NOTHING", tenantID, userID, tenantID, userID)
+	if _, exists, err := r.account(ctx, userID); err != nil {
+		return err
+	} else if !exists {
+		return domain.ErrNotFound
+	}
+	// Account existence is owned by its provider. INSERT SELECT also validates
+	// the tenant when SQLite foreign keys are disabled and stays idempotent.
+	result, err := r.query(ctx).Exec("INSERT INTO tenant_landlord_access (tenant_id,user_id) SELECT ?,? WHERE EXISTS (SELECT 1 FROM tenants WHERE id = ?) ON CONFLICT (tenant_id,user_id) DO NOTHING", tenantID, userID, tenantID)
 	if err != nil {
 		return conflict(err)
 	}

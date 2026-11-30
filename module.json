@@ -2,18 +2,14 @@
   "schema": 1,
   "key": "tenancy",
   "area": "platform",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "title": "{tenantLabelPlural}",
   "summary": "Tenant domains, tiers, access, provisioning and database placement or transfers.",
   "defaultGroup": "platform",
   "starter": ">=1.0.0",
   "requires": {
-    "modules": [
-      "access"
-    ],
+    "modules": [],
     "bindings": [
-      "access.landlord_accounts",
-      "access.tenant_accounts",
       "goravel.auth",
       "goravel.config",
       "goravel.gate",
@@ -23,7 +19,10 @@
       "goravel.schema",
       "goravel.session",
       "goravel.view",
+      "security.current_identity",
+      "security.landlord_accounts",
       "security.permission_checker",
+      "security.tenant_accounts",
       "tenancy.administration",
       "tenancy.repository",
       "tenancy.resolve",
@@ -40,7 +39,8 @@
       "audit.writer",
       "documentation.registry",
       "jobs.dispatcher",
-      "read_sources.registry"
+      "read_sources.registry",
+      "security.tenant_permissions"
     ]
   },
   "conflicts": [],
@@ -74,7 +74,7 @@
     "corePorts": []
   },
   "runtimeRequires": [
-    "access.landlord_accounts"
+    "security.landlord_accounts"
   ],
   "configRoot": "tenancy",
   "env": [
@@ -219,7 +219,8 @@
       "20261115000000_add_tenant_database_servers",
       "20261116000000_add_tenant_primary_domains",
       "20261117000000_create_tenant_restore_claims",
-      "20261118000000_add_tenant_purpose"
+      "20261118000000_add_tenant_purpose",
+      "20261130000000_detach_landlord_accounts"
     ],
     "tenant": []
   },

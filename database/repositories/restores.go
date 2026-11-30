@@ -20,8 +20,15 @@ func (r *Tenants) RestoreTenant(ctx context.Context, operation string, actor uin
 	if operation == "" || actor == 0 {
 		return nil, domain.ErrInvalid
 	}
+	account, exists, err := r.account(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	if !exists || account.Status != "active" {
+		return nil, domain.ErrForbidden
+	}
 	var result *domain.Tenant
-	err := r.transaction(ctx, func(tx orm.Query) error {
+	err = r.transaction(ctx, func(tx orm.Query) error {
 		var rows []entities.Tenant
 		if err := tx.Model(&entities.Tenant{}).Where("slug = ?", restoreSlug(operation)).Limit(1).Find(&rows); err != nil {
 			return err
@@ -40,13 +47,6 @@ func (r *Tenants) RestoreTenant(ctx context.Context, operation string, actor uin
 		}
 		if !create {
 			return corecontracts.ErrRestoreTargetMissing
-		}
-		exists, err := tx.Model(&entities.Operator{}).Where("id = ?", actor).Exists()
-		if err != nil {
-			return err
-		}
-		if !exists {
-			return domain.ErrForbidden
 		}
 		row := entities.Tenant{Name: "Backup restore " + operation, Slug: restoreSlug(operation), Status: domain.StatusSuspended, Connection: r.shared, Version: 1, LicenseStatus: domain.LicenseActive}
 		if err := tx.Create(&row); err != nil {

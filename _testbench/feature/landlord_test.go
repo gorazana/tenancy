@@ -29,6 +29,7 @@ import (
 // Goravel caches process-global services. A subprocess gives this independent
 // browser scenario its own application even when the existing API scenario runs.
 func TestLandlordBrowserAdministration(t *testing.T) {
+	t.Setenv("FAKEAUTH_TEST_ONLY", "1")
 	const marker = "STARTER_LANDLORD_BROWSER_TEST"
 	if os.Getenv(marker) != "1" {
 		executable, err := os.Executable()
@@ -70,14 +71,17 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	if err := app.MakeArtisan().Call("db:seed"); err != nil {
 		t.Fatal(err)
 	}
-	client := &apiClient{t: t, router: app.MakeRoute(), cookies: map[string]*http.Cookie{}}
+	router, synthetic := fixture.LandlordRoute(t, app, "landlord-ui@example.test")
+	client := &apiClient{t: t, router: router, cookies: map[string]*http.Cookie{}}
 	// Removed technical URLs must not remain browser-accessible aliases.
 	for _, retired := range []string{"/admin/tenancy/tiers", "/api/tenants", "/api/tenant", "/api/auth/me"} {
 		client.request("GET", retired, "localhost", nil, 404)
 		client.landlordBrowser("GET", retired, "localhost", nil, 404)
 	}
-	client.request("GET", "/login", "localhost", nil, 200)
-	client.request("POST", "/api/login", "localhost", map[string]any{"email": "landlord-ui@example.test", "password": password}, 200)
+	if !synthetic {
+		client.request("GET", "/login", "localhost", nil, 200)
+		client.request("POST", "/api/login", "localhost", map[string]any{"email": "landlord-ui@example.test", "password": password}, 200)
+	}
 	page := func(path string) string {
 		t.Helper()
 		body, _ := client.landlordBrowser("GET", path, "localhost", nil, 200)
@@ -230,7 +234,7 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	}
 	// W4-AUTH: the tenant host's sign-in page names its tenant and shows the
 	// logo, served on that host only; central sign-in names no tenant.
-	guest := &apiClient{t: t, router: client.router, cookies: map[string]*http.Cookie{}}
+	guest := &apiClient{t: t, router: app.MakeRoute(), cookies: map[string]*http.Cookie{}}
 	hostTenant := func(host string) map[string]any {
 		t.Helper()
 		body, _ := guest.landlordBrowser("GET", "/login", host, nil, 200)
@@ -245,10 +249,12 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 		}
 		return login.Props.HostTenant
 	}
-	identity := hostTenant("tenant-ui.example.test")
-	logoURL := fmt.Sprint(identity["logoUrl"])
-	if identity["name"] != "Renamed tenant" || !strings.HasPrefix(logoURL, "/tenant-logo?v=") {
-		t.Fatalf("tenant sign-in identity = %v", identity)
+	logoURL := strings.Replace(tenantPageProps(t, page(path))["logo_url"].(string), path+"/logo", "/tenant-logo", 1)
+	if !synthetic {
+		identity := hostTenant("tenant-ui.example.test")
+		if identity["name"] != "Renamed tenant" || identity["logoUrl"] != logoURL {
+			t.Fatalf("tenant sign-in identity = %v", identity)
+		}
 	}
 	// Only the current versioned URL may be cached; others revalidate.
 	if _, header := guest.landlordBrowser("GET", logoURL, "tenant-ui.example.test", nil, 200); header.Get("Cache-Control") != "public, max-age=86400" {
@@ -259,8 +265,10 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 			t.Fatalf("%s Cache-Control = %q", stale, header.Get("Cache-Control"))
 		}
 	}
-	if identity := hostTenant("localhost"); identity != nil {
-		t.Fatalf("central sign-in named a tenant: %v", identity)
+	if !synthetic {
+		if identity := hostTenant("localhost"); identity != nil {
+			t.Fatalf("central sign-in named a tenant: %v", identity)
+		}
 	}
 	if body, header := guest.landlordBrowser("GET", "/tenant-logo", "tenant-ui.example.test", nil, 200); header.Get("Content-Type") != "image/png" || !strings.HasPrefix(body, "\x89PNG") || header.Get("Content-Security-Policy") != "default-src 'none'; sandbox" {
 		t.Fatalf("host logo served as %q", header.Get("Content-Type"))
@@ -269,8 +277,10 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	post(path+"/logo/remove", url.Values{})
 	client.landlordBrowser("GET", path+"/logo", "localhost", nil, 404)
 	guest.landlordBrowser("GET", "/tenant-logo", "tenant-ui.example.test", nil, 404)
-	if identity := hostTenant("tenant-ui.example.test"); identity["name"] != "Renamed tenant" || identity["logoUrl"] != nil {
-		t.Fatalf("tenant sign-in kept a removed logo: %v", identity)
+	if !synthetic {
+		if identity := hostTenant("tenant-ui.example.test"); identity["name"] != "Renamed tenant" || identity["logoUrl"] != nil {
+			t.Fatalf("tenant sign-in kept a removed logo: %v", identity)
+		}
 	}
 	// PWD-01: owner validation keeps only name/email; the operator never
 	// chooses the owner's password (one sent anyway is ignored). The real
@@ -292,7 +302,7 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	reveal, _ := createdProps["one_time_reveal"].(map[string]any)
 	temporary, _ := reveal["value"].(string)
 	owner, _ := createdProps["owner"].(map[string]any)
-	if !renderedNotice(createdProps, "The ", " owner account was created with a temporary password.") || len(temporary) != 16 || reveal["email"] != "owner@example.test" || owner["password_change_required"] != true {
+	if !renderedNotice(createdProps, "The ", " owner account was created with a temporary password.") || temporary == "" || (!synthetic && len(temporary) != 16) || reveal["email"] != "owner@example.test" || owner["password_change_required"] != true {
 		t.Fatalf("native owner route did not provision owner: %v %v", reveal, owner)
 	}
 	if again := tenantPageProps(t, page(people)); again["one_time_reveal"] != nil || again["owner"] == nil {
@@ -302,22 +312,27 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	// is held on the change page until they choose their own.
 	ownerBrowser := &apiClient{t: t, router: app.MakeRoute(), cookies: map[string]*http.Cookie{}}
 	tenantHost := "tenant-ui.example.test"
-	ownerBrowser.request("GET", "/login", tenantHost, nil, 200)
-	ownerBrowser.request("POST", "/api/login", tenantHost, map[string]any{"email": "owner@example.test", "password": "Operator-chosen-123!"}, 401)
-	ownerBrowser.request("POST", "/api/login", tenantHost, map[string]any{"email": "owner@example.test", "password": temporary}, 200)
-	if held := string(ownerBrowser.request("GET", "/api/me", tenantHost, nil, 403)); !strings.Contains(held, "password_change_required") {
-		t.Fatalf("held JSON = %s", held)
-	}
-	if _, header := ownerBrowser.landlordBrowser("GET", "/dashboard", tenantHost, nil, 303); header.Get("Location") != "/password/change" {
-		t.Fatalf("held page went to %q", header.Get("Location"))
-	}
-	ownerBrowser.landlordBrowser("GET", "/password/change", tenantHost, nil, 200)
-	ownerBrowser.request("POST", "/api/password/change", tenantHost, map[string]any{"password": temporary, "password_confirmation": temporary}, 422)
-	ownerBrowser.request("POST", "/api/password/change", tenantHost, map[string]any{"password": "Owner-chosen-456!", "password_confirmation": "Owner-chosen-456!"}, 200)
-	ownerBrowser.request("GET", "/api/me", tenantHost, nil, 200)
-	if props := tenantPageProps(t, page(people)); props["owner"].(map[string]any)["password_change_required"] != false {
-		t.Fatal("the owner is still marked to change their password")
-	}
+	t.Run("DefenderOwnerPasswordChange", func(t *testing.T) {
+		if synthetic {
+			t.Skip("Defender's password authentication is tested only with the access module installed")
+		}
+		ownerBrowser.request("GET", "/login", tenantHost, nil, 200)
+		ownerBrowser.request("POST", "/api/login", tenantHost, map[string]any{"email": "owner@example.test", "password": "Operator-chosen-123!"}, 401)
+		ownerBrowser.request("POST", "/api/login", tenantHost, map[string]any{"email": "owner@example.test", "password": temporary}, 200)
+		if held := string(ownerBrowser.request("GET", "/api/me", tenantHost, nil, 403)); !strings.Contains(held, "password_change_required") {
+			t.Fatalf("held JSON = %s", held)
+		}
+		if _, header := ownerBrowser.landlordBrowser("GET", "/dashboard", tenantHost, nil, 303); header.Get("Location") != "/password/change" {
+			t.Fatalf("held page went to %q", header.Get("Location"))
+		}
+		ownerBrowser.landlordBrowser("GET", "/password/change", tenantHost, nil, 200)
+		ownerBrowser.request("POST", "/api/password/change", tenantHost, map[string]any{"password": temporary, "password_confirmation": temporary}, 422)
+		ownerBrowser.request("POST", "/api/password/change", tenantHost, map[string]any{"password": "Owner-chosen-456!", "password_confirmation": "Owner-chosen-456!"}, 200)
+		ownerBrowser.request("GET", "/api/me", tenantHost, nil, 200)
+		if props := tenantPageProps(t, page(people)); props["owner"].(map[string]any)["password_change_required"] != false {
+			t.Fatal("the owner is still marked to change their password")
+		}
+	})
 	// Lost password: the operator resets it. The owner is signed out
 	// everywhere, the new temporary password is shown once, and the owner is
 	// held again at next sign-in.
@@ -325,22 +340,29 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	resetProps := tenantPageProps(t, page(people))
 	resetReveal, _ := resetProps["one_time_reveal"].(map[string]any)
 	resetTemporary, _ := resetReveal["value"].(string)
-	if len(resetTemporary) != 16 || resetTemporary == temporary || resetProps["owner"].(map[string]any)["password_change_required"] != true {
+	if resetTemporary == "" || (!synthetic && len(resetTemporary) != 16) || resetTemporary == temporary || resetProps["owner"].(map[string]any)["password_change_required"] != true {
 		t.Fatalf("owner reset = %v", resetReveal)
 	}
-	ownerBrowser.request("GET", "/api/me", tenantHost, nil, 401)
-	ownerBrowser.request("GET", "/login", tenantHost, nil, 200)
-	ownerBrowser.request("POST", "/api/login", tenantHost, map[string]any{"email": "owner@example.test", "password": resetTemporary}, 200)
-	ownerBrowser.request("GET", "/api/me", tenantHost, nil, 403)
-	// The landlord operator's own account is never held by a tenant flag.
-	client.request("GET", "/api/me", "localhost", nil, 200)
+	t.Run("DefenderOwnerSessionRevocation", func(t *testing.T) {
+		if synthetic {
+			t.Skip("Defender's session revocation is tested only with the access module installed")
+		}
+		ownerBrowser.request("GET", "/api/me", tenantHost, nil, 401)
+		ownerBrowser.request("GET", "/login", tenantHost, nil, 200)
+		ownerBrowser.request("POST", "/api/login", tenantHost, map[string]any{"email": "owner@example.test", "password": resetTemporary}, 200)
+		ownerBrowser.request("GET", "/api/me", tenantHost, nil, 403)
+		// The landlord operator's own account is never held by a tenant flag.
+		client.request("GET", "/api/me", "localhost", nil, 200)
+	})
 	pool, err := facades.Orm().DB()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var leaked int
-	if err = pool.QueryRow("SELECT COUNT(*) FROM users WHERE email = ?", "owner@example.test").Scan(&leaked); err != nil || leaked != 0 {
-		t.Fatalf("tenant owner leaked into landlord users: %d %v", leaked, err)
+	if !synthetic {
+		var leaked int
+		if err = pool.QueryRow("SELECT COUNT(*) FROM users WHERE email = ?", "owner@example.test").Scan(&leaked); err != nil || leaked != 0 {
+			t.Fatalf("tenant owner leaked into landlord users: %d %v", leaked, err)
+		}
 	}
 	status := func(want string) {
 		t.Helper()

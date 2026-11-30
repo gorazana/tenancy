@@ -8,6 +8,10 @@ jobs:
   testbench:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [fakeauth, defender]
     env:
       GOPRIVATE: github.com/gorazana/*
       GH_TOKEN: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
@@ -16,31 +20,34 @@ jobs:
       GOMAXPROCS: '2'
       GOFLAGS: '-p=2'
       TESTBENCH_APP: .testbench/app
+      APP_ENV: testing
+      FAKEAUTH_TEST_ONLY: ${{ matrix.provider == 'fakeauth' && '1' || '0' }}
     steps:
       - name: Check private repository access is configured
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo '::error::Set GORAZANA_CI_TOKEN or GORAZANA_READ_TOKEN as a repository secret with read access to core, defender and tenancy.'
+            echo '::error::Set GORAZANA_CI_TOKEN or GORAZANA_READ_TOKEN as a repository secret with read access to core and tenancy, plus defender for its compatibility profile.'
             exit 1
           fi
       - name: Check out this package
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          path: ${{ github.event.repository.name }}
+          path: tenancy
           persist-credentials: false
-      - name: Check out the companion package
+      - name: Check out the optional Defender provider
+        if: matrix.provider == 'defender'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          repository: gorazana/${{ github.event.repository.name == 'defender' && 'tenancy' || 'defender' }}
-          ref: main
-          path: ${{ github.event.repository.name == 'defender' && 'tenancy' || 'defender' }}
+          repository: gorazana/defender
+          ref: v0.2.0
+          path: defender
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
           persist-credentials: false
       - name: Check out core
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/core
-          ref: cc42ed116b326fb1ab830a58f6cf5b772a4521f1
+          ref: v0.4.0
           path: core
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
           persist-credentials: false
@@ -58,19 +65,38 @@ jobs:
           node-version: '22'
       - run: go install github.com/gzuidhof/tygo@v0.2.21
       - name: Test the package independently
-        working-directory: ${{ github.event.repository.name }}
-        run: go test -count=1 ./...
+        working-directory: tenancy
+        run: go test -mod=mod -count=1 ./...
       - name: Verify the native Testbench commands
         working-directory: core
         run: go test -count=1 ./testbench ./internal/appinit
-      - run: go run github.com/gorazana/core/cmd/gorazana@cc42ed116b326fb1ab830a58f6cf5b772a4521f1 testbench init --core ./core
-      - run: go run github.com/gorazana/core/cmd/gorazana@cc42ed116b326fb1ab830a58f6cf5b772a4521f1 testbench add tenancy defender
-      - name: Run package gates before serving
-        run: go run github.com/gorazana/core/cmd/gorazana@cc42ed116b326fb1ab830a58f6cf5b772a4521f1 testbench test '${{ github.event.repository.name }}'
+      - name: Build the checked-out native CLI
+        working-directory: core
+        run: go build -o ../gorazana ./cmd/gorazana
+      - run: ./gorazana testbench init --core ./core
+      - name: Install Tenancy with the alternative provider
+        if: matrix.provider == 'fakeauth'
+        run: ./gorazana testbench add core/testdata/fakeauth tenancy
+      - name: Install Tenancy with Defender
+        if: matrix.provider == 'defender'
+        run: ./gorazana testbench add tenancy defender
+      - name: Run the complete Tenancy gates
+        run: ./gorazana testbench test tenancy
+      - name: Verify the alternative provider has zero Defender dependencies
+        if: matrix.provider == 'fakeauth'
+        working-directory: .testbench/app
+        run: |
+          go list -deps . > dependencies.txt
+          if grep -q '^github.com/gorazana/defender' dependencies.txt; then
+            echo '::error::Alternative-provider app imported Defender.'
+            exit 1
+          fi
       - name: Install the smoke-test browser
+        if: matrix.provider == 'defender'
         working-directory: .testbench/app
         run: npx playwright install --with-deps chromium
       - name: Seed an isolated smoke-test account
+        if: matrix.provider == 'defender'
         working-directory: .testbench/app
         run: |
           test_password="$(openssl rand -base64 30)"
@@ -79,10 +105,11 @@ jobs:
           echo 'TESTBENCH_EMAIL=smoke@example.test' >> "$GITHUB_ENV"
           AUTH_SEED_EMAIL=smoke@example.test AUTH_SEED_NAME='Testbench smoke' AUTH_SEED_PASSWORD="$test_password" go run . artisan db:seed
       - name: Verify the production login page and sign-in
+        if: matrix.provider == 'defender'
         env:
           TENANT_LANDLORD_DOMAINS: 127.0.0.1,localhost
         run: |
-          setsid go run github.com/gorazana/core/cmd/gorazana@cc42ed116b326fb1ab830a58f6cf5b772a4521f1 testbench serve > testbench-serve.log 2>&1 &
+          setsid ./gorazana testbench serve > testbench-serve.log 2>&1 &
           serve_pid=$!
           trap 'kill -- -"$serve_pid" 2>/dev/null || true' EXIT
           python3 - <<'PY'

@@ -31,10 +31,6 @@ func TierToEntity(code, name, description string, active bool) entities.Tier {
 	return entities.Tier{Code: code, Name: name, Description: description, Active: active}
 }
 
-func OperatorToDomain(o entities.Operator) domain.Operator {
-	return domain.Operator{UserID: o.ID, Name: o.Name, Email: o.Email}
-}
-
 // DomainToDomain reads one stored tenant domain.
 func DomainToDomain(d entities.Domain) domain.Domain {
 	return domain.Domain{Host: d.Host, Primary: d.IsPrimary}

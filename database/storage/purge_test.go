@@ -154,13 +154,13 @@ func TestPurgeRefusesTablesThatAreNotTenantData(t *testing.T) {
 	seedRetired(t, shared)
 	run(t, shared, "CREATE TABLE job_runs (id TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL)")
 	run(t, shared, "INSERT INTO job_runs (id,tenant_id) VALUES ('kept',1)")
-	run(t, shared, "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT)")
-	run(t, shared, "INSERT INTO users (id,email) VALUES (1,'kept@example.test')")
-	if err := f.manager.DeclareLandlord("job_runs"); err != nil {
+	run(t, shared, "CREATE TABLE identity_accounts (id INTEGER PRIMARY KEY, email TEXT)")
+	run(t, shared, "INSERT INTO identity_accounts (id,email) VALUES (1,'kept@example.test')")
+	if err := f.manager.DeclareLandlord("job_runs", "identity_accounts"); err != nil {
 		t.Fatal(err)
 	}
 	for name, tables := range map[string][]string{
-		"declared landlord table": {"job_runs"}, "reserved table": {"users"}, "migration history": {"tenant_migrations"},
+		"declared landlord table": {"job_runs"}, "provider landlord table": {"identity_accounts"}, "reserved table": {"tenants"}, "migration history": {"tenant_migrations"},
 		"unknown table": {"stray_rows"}, "not an identifier": {`old_lists"; DROP TABLE notes; --`}, "listed twice": {"old_lists", "old_lists"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -179,7 +179,7 @@ func TestPurgeRefusesTablesThatAreNotTenantData(t *testing.T) {
 		t.Error("a purge without an organisation was accepted")
 	}
 	var kept int
-	if err := shared.pool.QueryRow("SELECT (SELECT COUNT(*) FROM job_runs) + (SELECT COUNT(*) FROM users) + (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM old_lists)").Scan(&kept); err != nil || kept != 5 {
+	if err := shared.pool.QueryRow("SELECT (SELECT COUNT(*) FROM job_runs) + (SELECT COUNT(*) FROM identity_accounts) + (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM old_lists)").Scan(&kept); err != nil || kept != 5 {
 		t.Fatalf("refused purges changed rows: %d, %v", kept, err)
 	}
 	// A retired name whose table lost tenant_id is not tenant data either.

@@ -18,7 +18,7 @@ import (
 const landlordNamespace = "landlord_tenancy"
 
 // OwnerProvisioner creates, describes and resets a tenant's owner through
-// Access (core/contracts.TenantAccounts) under the tenant's operation lock.
+// the identity provider (core/contracts.TenantAccounts) under the tenant's operation lock.
 type OwnerProvisioner interface {
 	Execute(context.Context, uint, corecontracts.TenantOwnerInput) (uint, string, error)
 	ResetPassword(context.Context, uint) (string, error)

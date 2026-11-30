@@ -20,6 +20,7 @@ import (
 	sqlitefacades "github.com/goravel/sqlite/facades"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/http/featuretest"
 	landlordmigrations "github.com/gorazana/tenancy/database/migrations/landlord"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -88,12 +89,13 @@ func decodeTenant(t *testing.T, body []byte) domain.Tenant {
 	}
 	return response.Tenant
 }
-func TestTenantIsolationTransfersDomainsAndExistingAuthentication(t *testing.T) {
+func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *testing.T) {
+	t.Setenv("FAKEAUTH_TEST_ONLY", "1")
 	config := facades.Config()
 	directory := t.TempDir()
 	password := "Tenant-test-password-349!"
 	settings := map[string]any{
-		"labels.product": "", "database.default": "sqlite", "database.connections.sqlite.database": filepath.Join(directory, "landlord.sqlite"),
+		"labels.product": "", "app.env": "testing", "database.default": "sqlite", "database.connections.sqlite.database": filepath.Join(directory, "landlord.sqlite"),
 		"session.default": "file", "session.files": filepath.Join(directory, "sessions"), "session.gc_interval": -1,
 		"hashing.bcrypt.rounds": 4, "AUTH_SEED_EMAIL": "tenant-admin@example.test", "AUTH_SEED_PASSWORD": password, "AUTH_SEED_NAME": "Tenant administrator",
 		"TENANT_SHARED_CONNECTION": "sqlite", "TENANT_LOCK_DIRECTORY": filepath.Join(directory, "locks"),
@@ -108,6 +110,9 @@ func TestTenantIsolationTransfersDomainsAndExistingAuthentication(t *testing.T) 
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
 	app := bootstrap.Boot()
+	if !featuretest.ModuleInstalled("access") {
+		t.Skip("this integration exercises Defender's login cookies, password persistence and member schema; provider-independent Tenancy features run separately")
+	}
 	if _, err := facades.Resolve[corecontracts.TenantDatabaseProvider](corecontracts.TenantDatabaseProviderBinding); err != nil {
 		t.Fatalf("shared tenant database contract is not registered: %v", err)
 	}

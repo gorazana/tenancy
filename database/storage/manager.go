@@ -82,8 +82,7 @@ var connectionName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 
 // Reserved names belong to the landlord or the framework, never a tenant store.
 var reserved = map[string]bool{
-	"users": true, "roles": true, "permissions": true, "role_user": true,
-	"permission_user": true, "permission_role": true, "sessions": true,
+	"sessions": true,
 	"migrations": true, "tenant_migrations": true, "tenant_storage_identity": true, "tenant_retained_copies": true, "jobs": true, "failed_jobs": true, "job_batches": true,
 	"tenants": true, "tenant_domains": true, "tenant_restore_claims": true,
 	"tenant_landlord_access": true, "tenant_tiers": true, "tenant_memberships": true, "tenant_users": true, "tenant_transfers": true, "tenant_database_claims": true, "tenant_profiles": true, "tenant_databases": true, "tenant_tier_servers": true,

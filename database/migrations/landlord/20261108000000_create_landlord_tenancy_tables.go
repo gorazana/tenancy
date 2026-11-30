@@ -48,7 +48,6 @@ func (*CreateLandlordTenancyTables) Up() error {
 			t.Primary("tenant_id", "user_id")
 			t.Index("user_id")
 			t.Foreign("tenant_id").References("id").On("tenants").CascadeOnDelete()
-			t.Foreign("user_id").References("id").On("users").CascadeOnDelete()
 		}); err != nil {
 			return err
 		}

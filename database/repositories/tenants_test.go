@@ -16,6 +16,7 @@ import (
 	gormio "gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -32,7 +33,36 @@ func (testGrammar) CompileJsonColumnsUpdate(values map[string]any) (map[string]a
 // Goravel's ORM without booting the application; pool runs fixture SQL.
 type fixture struct {
 	*Tenants
-	pool fixtureSQL
+	pool      fixtureSQL
+	directory *accountDirectory
+}
+
+// Account state belongs to a separate provider. Deliberately no authentication
+// tables are created in the repository's SQL database.
+type accountDirectory struct {
+	rows  map[uint]corecontracts.LandlordAccount
+	err   error
+	calls [][]uint
+}
+
+func (d *accountDirectory) LandlordAccountsByID(ctx context.Context, ids []uint) (map[uint]corecontracts.LandlordAccount, error) {
+	d.calls = append(d.calls, append([]uint(nil), ids...))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	result := make(map[uint]corecontracts.LandlordAccount)
+	for _, id := range ids {
+		if account, ok := d.rows[id]; ok {
+			result[id] = account
+		}
+	}
+	return result, d.err
+}
+
+func (d *accountDirectory) status(id uint, status string) {
+	account := d.rows[id]
+	account.Status = status
+	d.rows[id] = account
 }
 
 // fixtureSQL runs fixture statements directly on the test database.
@@ -67,13 +97,11 @@ func repositoryFixture(t *testing.T) fixture {
 	}
 	t.Cleanup(func() { pool.Close() })
 	for _, query := range []string{
-		`CREATE TABLE users (id INTEGER PRIMARY KEY,name TEXT NOT NULL DEFAULT '',email TEXT NOT NULL DEFAULT '',status TEXT NULL DEFAULT 'active')`,
-		`INSERT INTO users (id) VALUES (41),(42)`,
 		`CREATE TABLE tenants (id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,slug TEXT NOT NULL UNIQUE,status TEXT NOT NULL,connection TEXT NOT NULL,version INTEGER NOT NULL,pending_connection TEXT NOT NULL DEFAULT '',cleanup_connection TEXT NOT NULL DEFAULT '',tier_code TEXT NOT NULL DEFAULT '',license_status TEXT NOT NULL DEFAULT 'active',license_starts_at DATETIME NULL,license_ends_at DATETIME NULL,archived_at DATETIME NULL,purpose TEXT NOT NULL DEFAULT '')`,
 		`CREATE TABLE tenant_tiers (code TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,active BOOLEAN NOT NULL)`,
 		`CREATE TABLE tenant_domains (host TEXT PRIMARY KEY,tenant_id INTEGER NOT NULL REFERENCES tenants(id),is_primary BOOLEAN NOT NULL DEFAULT 0)`,
 		`CREATE UNIQUE INDEX tenant_domains_one_primary ON tenant_domains (tenant_id) WHERE is_primary`,
-		`CREATE TABLE tenant_landlord_access (tenant_id INTEGER NOT NULL REFERENCES tenants(id),user_id INTEGER NOT NULL REFERENCES users(id),PRIMARY KEY (tenant_id,user_id))`,
+		`CREATE TABLE tenant_landlord_access (tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,user_id INTEGER NOT NULL,PRIMARY KEY (tenant_id,user_id))`,
 		`CREATE TABLE tenant_database_claims (connection TEXT PRIMARY KEY,tenant_id INTEGER NOT NULL REFERENCES tenants(id))`,
 		`CREATE TABLE tenant_databases (id TEXT PRIMARY KEY,server TEXT NOT NULL DEFAULT '',connection TEXT NOT NULL UNIQUE,engine TEXT NOT NULL,location TEXT NOT NULL,created_at INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE tenant_tier_servers (tier_code TEXT PRIMARY KEY REFERENCES tenant_tiers(code) ON DELETE CASCADE,server TEXT NOT NULL)`,
@@ -83,10 +111,14 @@ func repositoryFixture(t *testing.T) fixture {
 			t.Fatal(err)
 		}
 	}
-	repo := &Tenants{shared: "shared", query: func(ctx context.Context) orm.Query {
+	directory := &accountDirectory{rows: map[uint]corecontracts.LandlordAccount{
+		41: {ID: 41, Name: "First operator", Email: "first@example.test", Status: "active"},
+		42: {ID: 42, Name: "Second operator", Email: "second@example.test", Status: "active"},
+	}}
+	repo := &Tenants{shared: "shared", accounts: directory, query: func(ctx context.Context) orm.Query {
 		return goravelgorm.NewQuery(ctx, nil, contractsdatabase.Config{Driver: "sqlite"}, db.WithContext(ctx), testGrammar{sqlite.NewGrammar(nil, "")}, nil, nil, nil, nil)
 	}}
-	return fixture{Tenants: repo, pool: fixtureSQL{db: db}}
+	return fixture{Tenants: repo, pool: fixtureSQL{db: db}, directory: directory}
 }
 
 func TestProfilesTierServersAndDatabaseRegistry(t *testing.T) {
@@ -291,17 +323,11 @@ func TestMoveCompareAndSwapAndClaimRelease(t *testing.T) {
 func TestDeletedLandlordUsersCannotReuseDanglingMemberships(t *testing.T) {
 	repo := repositoryFixture(t)
 	ctx := context.Background()
-	repo.pool.SetMaxOpenConns(1)
 	tenant, err := repo.Create(ctx, "Tenant", "tenant", "shared", 41)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = repo.pool.Exec("PRAGMA foreign_keys = OFF"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = repo.pool.Exec("DELETE FROM users WHERE id = 41"); err != nil {
-		t.Fatal(err)
-	}
+	delete(repo.directory.rows, 41)
 	if member, err := repo.IsMember(ctx, tenant.ID, 41); err != nil || member {
 		t.Fatalf("deleted account retained tenant access: %t,%v", member, err)
 	}
@@ -320,16 +346,7 @@ func TestInactiveLandlordUsersLoseMembershipEffect(t *testing.T) {
 	if member, err := repo.IsMember(ctx, tenant.ID, 41); err != nil || !member {
 		t.Fatalf("active owner lost access: %t,%v", member, err)
 	}
-	// Rows stored before statuses existed have NULL status and stay active.
-	if _, err = repo.pool.Exec("UPDATE users SET status = NULL WHERE id = 41"); err != nil {
-		t.Fatal(err)
-	}
-	if member, err := repo.IsMember(ctx, tenant.ID, 41); err != nil || !member {
-		t.Fatalf("NULL status treated as inactive: %t,%v", member, err)
-	}
-	if _, err = repo.pool.Exec("UPDATE users SET status = 'inactive' WHERE id = 41"); err != nil {
-		t.Fatal(err)
-	}
+	repo.directory.status(41, "inactive")
 	if member, err := repo.IsMember(ctx, tenant.ID, 41); err != nil || member {
 		t.Fatalf("inactive account retained tenant access: %t,%v", member, err)
 	}
@@ -340,9 +357,7 @@ func TestInactiveLandlordUsersLoseMembershipEffect(t *testing.T) {
 	if err := repo.AddMember(ctx, tenant.ID, 41); err != nil {
 		t.Fatalf("re-adding inactive member: %v", err)
 	}
-	if _, err = repo.pool.Exec("UPDATE users SET status = 'active' WHERE id = 41"); err != nil {
-		t.Fatal(err)
-	}
+	repo.directory.status(41, "active")
 	if member, err := repo.IsMember(ctx, tenant.ID, 41); err != nil || !member {
 		t.Fatalf("reactivated account did not regain access: %t,%v", member, err)
 	}
@@ -452,8 +467,8 @@ func TestMoveStartClaimsAndPendingJournalAreAtomic(t *testing.T) {
 func TestIDsAfterPagesNonArchivedTenants(t *testing.T) {
 	repo := repositoryFixture(t)
 	ctx := context.Background()
-	if _, err := repo.pool.Exec("INSERT INTO users (id) VALUES (50),(51),(52),(53),(54),(55),(56)"); err != nil {
-		t.Fatal(err)
+	for id := uint(50); id <= 56; id++ {
+		repo.directory.rows[id] = corecontracts.LandlordAccount{ID: id, Status: "active"}
 	}
 	var ids []uint
 	for i := range 7 {

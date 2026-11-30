@@ -247,7 +247,7 @@
   "tenants_can_operate_without_a_tier_2": "Les {tenantLabelPlural} peuvent fonctionner sans niveau. Ce catalogue est encore vide.",
   "tenants_on_this_tier": "{tenantLabelPlural} de ce niveau",
   "the_end_date_must_be_after": "La date de fin doit suivre la date de début.",
-  "the_first_tenant_account_with_full": "Le premier compte de votre {tenantLabel}, avec un accès complet. Il se connecte sur son propre domaine avec une session distincte. Créez un compte responsable ici ; réinitialisez son mot de passe ici en cas de perte. Gérez les comptes suivants dans l’espace Accès de votre {tenantLabel}.",
+  "the_first_tenant_account_with_full": "Le premier compte de votre {tenantLabel}, avec un accès complet. Il se connecte sur son propre domaine avec une session distincte. Créez un compte responsable ici ; réinitialisez son mot de passe ici en cas de perte. Gérez les comptes suivants dans l’administration des comptes de votre {tenantLabel}.",
   "the_previous_database_still_holds_a": "L’ancienne base contient encore une copie en attente de nettoyage. Terminez le déplacement ci-dessous.",
   "the_tenant_is_temporarily_unavailable_try": "L’accès à votre {tenantLabel} est temporairement indisponible. Réessayez bientôt.",
   "the_tenant_pauses_briefly_while_its": "L’accès à votre {tenantLabel} est brièvement suspendu pendant la copie, la vérification et le basculement des données. Une nouvelle base isolée est créée, avec un identifiant unique pour nom. Une base isolée quittée est supprimée : aucune copie des données n’y reste. Un déplacement interrompu peut être repris ici.",

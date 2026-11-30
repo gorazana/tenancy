@@ -2,8 +2,8 @@
 
 Standalone Go package `github.com/gorazana/tenancy`, extracted from
 `elcomware/enterprise-starter` main at `d1e7d9d1d755615f44a76e916f890f6414802610`.
-The module key remains `tenancy`; the package version is `0.1.0`.
-Core is pinned to `v0.1.0`, the main commit `48e9d7141283964807f0ce26586fb1c9eb9bd882`.
+The module key remains `tenancy`; the package version is `0.2.0`.
+Core is pinned to `v0.4.0`.
 
 The following guide describes the module inside a consuming application.
 Run application commands such as `go run . artisan ...` from that application's
@@ -33,8 +33,9 @@ licences, operator access, tenant storage and journaled database moves.
 
 Tenancy owns the landlord tenant directory and everything needed to route a
 request to the right tenant and the right database. Core defines the shared
-ports; Access implements the tenant account ports. Neither module imports the
-other's persistence adapters, and no concrete auth code is imported here.
+ports; the application installs an identity provider that implements them.
+Tenancy depends on those capabilities, with no concrete authentication package
+or account-table dependency.
 
 - Resolves the exact request host to a tenant before login and holds the
   tenant's operation lock for the whole request.
@@ -50,6 +51,10 @@ Its SQL adapters, connection selection, scoped stores, migrations and
 cross-process locks live in `database/storage`.
 
 ## Quick start
+
+This sign-in example uses the optional [Defender provider](https://github.com/gorazana/defender).
+Another provider can implement the same Core security contracts and supply its
+own account provisioning and sign-in flow.
 
 The landlord seed creates the first landlord account from `AUTH_SEED_EMAIL`
 and `AUTH_SEED_PASSWORD`. `db:seed` fails with "AUTH_SEED_EMAIL and
@@ -85,14 +90,53 @@ is the `AUTH_SEED_EMAIL` account. The seeded administrator receives explicit
 
 ### Landlord and tenant data
 
-- Landlord accounts, roles and permissions stay in the central auth tables.
-- Tenant users, roles, permissions and grants live in separate `member_*`
-  tables in the tenant's current store. Workspace preferences are scoped and
-  move with the tenant too.
+- Landlord accounts, roles and permissions belong to the installed identity provider.
+- Tenant accounts and grants live in the provider's registered tenant storage
+  (Defender uses `member_*` tables). Workspace preferences are scoped and move
+  with the tenant too.
 - Every tenant-owned table has `tenant_id`, even in an isolated database.
 - The landlord table `tenant_landlord_access` associates central operators
   with tenants. It never holds or authenticates tenant users.
 - No fake tenant data or tenant memberships are seeded.
+
+### Identity provider contract
+
+Tenancy declares capability requirements, without requiring a module named
+`access` or a Go dependency on Defender. The application must install one
+provider for these Core bindings:
+
+| Binding | Required capability | Use |
+| --- | --- | --- |
+| `security.landlord_accounts` | `LandlordAccounts` and `LandlordAccountDirectory` | CLI owner lookup, membership checks, operator displays and restore ownership |
+| `security.tenant_accounts` | `TenantAccounts` | Tenant owner provisioning, inspection and password reset |
+| `security.current_identity` | `CurrentIdentity` | Resolve the authenticated account in the current realm |
+| `security.permission_checker` | `PermissionChecker` | Explicit permission checks |
+| `security.tenant_permissions` | Optional `TenantPermissionInstaller` | Install registered tenant permission catalogues |
+
+`LandlordAccountDirectory` is an additional interface implemented by the value
+at `security.landlord_accounts`; it is not a second binding. It returns a batch
+of credential-free `LandlordAccount` projections containing ID, name, email and
+status. The provider always reads its landlord realm, omits missing or deleted
+accounts, and normalizes its legacy active status values to `"active"`.
+Tenancy grants membership effect only for that explicit status. Empty, unknown
+or inactive statuses deny access. Directory failures propagate, and a missing
+directory capability prevents repository construction.
+
+Tenancy stores account identifiers in `tenant_landlord_access` and validates
+accounts through the provider. Its SQL repositories never join authentication
+tables. Operator detail pages fetch all member account projections in one batch
+and omit deleted accounts while retaining inactive operators for administration.
+Creating or adding membership checks account existence; membership reads recheck
+active status, so an account deleted or suspended afterward loses access even
+when its association remains stored.
+
+Version 0.2.0 adds a landlord upgrade migration that removes the old account
+foreign key while preserving memberships and the tenant foreign key. SQLite
+rebuilds the table transactionally, preserving its columns, constraints,
+indexes and triggers; PostgreSQL drops the account constraint atomically.
+Rollback retains this provider-neutral boundary because a replacement provider
+may not own any SQL account table. Custom repository construction now supplies
+`LandlordAccountDirectory` to `repositories.NewTenants`.
 
 ### Host resolution and sign-in
 
@@ -272,7 +316,7 @@ one tenant, or with `tenant:migrate` for all.
   predates the current module names.
 - Tenant tables are registered with `module.TenantMigrations` and run by
   `tenant:migrate`. Tenancy itself declares no tenant tables. The tenant
-  registry combines the tables of every active module (Access tenant tables,
+  registry combines the tables of every active module (provider-owned tenant tables,
   workspace preferences, settings and so on) in dependency order. Only
   modules activated in `bootstrap/modules.go` take part; there is no
   autodiscovery.
@@ -435,8 +479,8 @@ Every module registers its tenant catalogue from its provider's `Register`
 with `module.TenantPermissions(owner, defs...)`. Core validates that names
 have three segments, belong to the registering module and never use a
 `platform_` resource. Tenancy installs every registered catalogue through the
-core `TenantPermissionInstaller` port (implemented by Access), in the tenant's
-store and under its operation lock:
+optional Core `TenantPermissionInstaller` port (`security.tenant_permissions`),
+in the tenant's store and under its operation lock:
 
 - when a tenant is created, by every path (`/admin/tenants`,
   `POST /api/admin/tenants`, `tenant:create`), after its store is migrated;
@@ -458,8 +502,8 @@ keep explicit-grant semantics. Grant them from the roles page, or run
 Tenants need no seeding: the first account is the tenant owner, created on
 the People tab.
 
-- The operator gives only a name and an email. Access creates the tenant-only
-  owner role and grants in one transaction, generates a temporary password
+- The operator gives only a name and an email. The provider creates the
+  tenant-only owner and its grants, generates a temporary password
   and shows it once on the People tab (`one_time_reveal`). The owner chooses
   their own password at first sign-in.
 - `POST /admin/tenants/{id}/owner/password` resets a lost owner password the
@@ -468,14 +512,15 @@ the People tab.
   `core/contracts.TenantAccounts` and are audited without the value.
   Passwords are never put in flash data or response payloads.
 - No landlord identity or sample user is copied into the tenant. Later tenant
-  users and roles are managed through Access administration on the tenant
+  users and roles are managed through the provider's administration on the tenant
   host.
 
 **Invitation.** When Notifications reports a configured mail provider, the
 owner section also offers an invitation (`POST
 /admin/tenants/{id}/owner/invitation`). Log delivery does not count as email.
-The invitation reuses Access recovery invitations: the owner chooses a
-password through a seven-day link, and no password is emailed. It can be
+The invitation uses the provider's optional `TenantOwnerInvitations` capability.
+Defender supplies a seven-day recovery link through which the owner chooses a
+password; no password is emailed. It can be
 resent while the account is pending. Active or inactive owners are not
 silently replaced. Without mail delivery, the one-time temporary password
 flow stays available. Configure providers in Notifications.
@@ -909,7 +954,7 @@ Web routes are registered by `routes/web.go::Web()` and API routes by
 core/module installs them once from `WithRouting`. Add `routes/grpc.go::Grpc()`
 only for real gRPC services; Tenancy has none. The `Domains` middleware is
 exported through the descriptor and `core/http/pipeline.Install` places it
-before session, CSRF, Access and identity checks. There are no `/tenant` or
+before session, CSRF and provider identity checks. There are no `/tenant` or
 `/tenants` browser aliases: domains select the tenant, and route IDs only
 identify tenants inside authorised landlord management.
 
@@ -1021,9 +1066,9 @@ Tenant settings (`/api/settings`) belong to the
 
 Landlord permissions are declared in `permissions.go` and seeded by
 `TenancyPermissionSeeder` (entry point `TenancyDatabaseSeeder`, catalogue
-owner `tenancy`). Bootstrap seeds tenant permission definitions before the
-Access role seeder, so the initial administrator receives explicit grants on
-the first seed run.
+owner `tenancy`). The installed provider owns permission storage and account
+grants. Defender seeds the initial administrator with explicit grants after
+the catalogues are installed.
 
 | Name | Meaning |
 | --- | --- |
@@ -1079,8 +1124,8 @@ go run . artisan tenant:databases --prune
 
 `tenant:create` runs the same `Administration.Create` and `Manage.AddDomain`
 use cases as `/admin/tenants`, on shared storage, owned by the active
-landlord account with that email (core port `LandlordAccounts`, implemented
-by Access). `starter:init` uses it for the optional first tenant. If the
+landlord account with that email (Core port `LandlordAccounts`, supplied by the
+installed provider). `starter:init` uses it for the optional first tenant. If the
 domain already belongs to a tenant, it reports that tenant, installs any
 missing registered permissions and changes nothing else, so it is safe to
 re-run.
@@ -1258,50 +1303,65 @@ binding constant from `core/contracts`; never import Tenancy.
 
 ## Testing
 
-Use Go 1.26.11, Node 22 and the existing Gorazana Testbench script. Configure
-Git authentication and `GOPRIVATE=github.com/gorazana/*` for these private repositories.
+Use Go 1.26.11, Node 22 and Core's native `gorazana testbench` commands.
+Configure Git authentication and `GOPRIVATE=github.com/gorazana/*` for these
+private repositories. Package `go.mod` files contain no local replacements.
 
-From this package directory:
+From this package directory, the standalone Go suite is:
 
 ```bash
 go test -count=1 ./...
 ```
 
-With sibling checkouts named `core`, `testbench`, `tenancy` and `defender`, run
-from their parent directory:
+With sibling `core`, `tenancy` and `defender` checkouts, build the CLI and run
+the Defender compatibility profile from their parent directory:
 
 ```bash
-(cd testbench && ./testbench init --core ../core)
-./testbench/testbench add ./tenancy ./defender
-./testbench/testbench test ./tenancy
-./testbench/testbench serve
+(cd core && go build -o ../gorazana ./cmd/gorazana)
+./gorazana testbench init --core ./core --dir .testbench/defender
+./gorazana testbench add --dir .testbench/defender ./tenancy ./defender
+./gorazana testbench test --dir .testbench/defender ./tenancy
 ```
 
-The script runs Go vet, standalone package tests, the application feature tests
-in `_testbench/`, and this package's Vitest suite. `serve` performs the production
-frontend build and serves the application at `http://127.0.0.1:3000`; `/login`
-is supplied by Defender. Go resolves each original checkout through an app-local
-`replace`; discovery and frontend tooling use refreshed ordinary-file snapshots.
-Package `go.mod` files contain no local replacement paths.
+Run the same Tenancy gates with Core's explicit test-only alternative provider,
+without checking out or installing Defender:
 
-Feature tests use temporary databases and session stores. Test-only adapters
-provide optional external contracts without installing the unrelated starter
-modules. The authentication, tenant isolation and transfer operations still run
-against the real Defender, Tenancy and Core implementation.
+```bash
+export APP_ENV=testing FAKEAUTH_TEST_ONLY=1
+./gorazana testbench init --core ./core --dir .testbench/fakeauth
+./gorazana testbench add --dir .testbench/fakeauth ./core/testdata/fakeauth ./tenancy
+./gorazana testbench test --dir .testbench/fakeauth ./tenancy
+```
 
-The Calendar enrollment-marker integration retains its original conditional
-check and runs when the consuming app also installs Calendar. The background
-transfer fixture verifies the HTTP enqueue contract and executes Tenancy's real
-registered handler; the Jobs package owns durable queue/worker integration.
+Each profile runs Go vet, the complete standalone suite, the application feature
+tests in `_testbench/`, the production frontend build and this package's Vitest
+suite. Go resolves the original checkouts through app-local replacements.
+The testbench refreshes frontend snapshots and feature fixtures before gates.
+
+The alternative provider is an in-memory fixture, guarded by both testing mode
+and `FAKEAUTH_TEST_ONLY=1`. It has no SQL account or permission tables and no
+HTTP login endpoint. Test clients attach trusted identity claims to request
+contexts. Existing administration, primary-domain, owner-assignment authorization
+and background-transfer scenarios run against both provider profiles. Only the
+explicit Defender cookie, password and account-schema integration assertions
+require Defender. The alternative-provider identity scenario additionally checks
+missing/inactive/deleted accounts and landlord-versus-tenant and cross-tenant
+request isolation. The repository suite runs against real SQLite metadata with
+an in-memory account directory and no authentication table.
+
+The Calendar enrollment-marker integration runs when the consuming app also
+installs Calendar. The background transfer fixture verifies HTTP enqueueing and
+executes Tenancy's registered handler; the Jobs package owns durable queue and
+worker integration.
 
 ### GitHub Actions
 
-The workflow checks out the companion package and Testbench, initializes Core
-`v0.1.0`, and runs the same script gates. Configure the repository or organization
-secret `GORAZANA_READ_TOKEN` with read access to `gorazana/core`,
-`gorazana/testbench`, `gorazana/defender` and `gorazana/tenancy`. The default
-per-repository Actions token cannot fetch these private sibling repositories.
-The workflow reports a missing credential as a failure before running its gates.
+The workflow runs separate `defender` and `fakeauth` profiles on Core `v0.4.0`.
+The fakeauth profile never checks out Defender. The Defender profile retains the
+production login-page and sign-in smoke test. Configure `GORAZANA_CI_TOKEN` or
+`GORAZANA_READ_TOKEN` with read access to the required private repositories:
+Core and Tenancy for the alternative profile, plus Defender for its profile.
+The workflow reports missing credentials as a failure before running its gates.
 
 ## Limitations
 

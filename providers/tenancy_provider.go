@@ -7,8 +7,6 @@ import (
 	"github.com/goravel/framework/contracts/binding"
 	contractsfilesystem "github.com/goravel/framework/contracts/filesystem"
 	"github.com/goravel/framework/contracts/foundation"
-	"io/fs"
-	"reflect"
 	coreauthz "github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
@@ -24,6 +22,8 @@ import (
 	"github.com/gorazana/tenancy/http/middleware"
 	"github.com/gorazana/tenancy/usecases"
 	"github.com/gorazana/tenancy/workspace"
+	"io/fs"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -54,7 +54,7 @@ type TenancyProvider struct {
 func (*TenancyProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
 		Bindings:     []string{AdministrationBinding, LandlordControllerBinding, SelfProfileControllerBinding, corecontracts.TenantDatabaseProviderBinding, ManagerBinding, contracts.RepositoryBinding, contracts.StorageBinding, contracts.LocksBinding, ManageBinding, TransferBinding, ResolveBinding, DatabasesBinding, PermissionsBinding, ControllerBinding, corecontracts.WorkspaceTenantsBinding, corecontracts.TenantDirectoryBinding, corecontracts.TenantIdentitiesBinding},
-		Dependencies: []string{binding.Config, binding.Orm, binding.Schema, binding.Auth, binding.Session, binding.Gate, binding.Log, binding.View, binding.Route, corecontracts.WorkspaceRegistryBinding, corecontracts.TenantAccountsBinding, corecontracts.PermissionCheckerBinding},
+		Dependencies: []string{binding.Config, binding.Orm, binding.Schema, binding.Auth, binding.Session, binding.Gate, binding.Log, binding.View, binding.Route, corecontracts.WorkspaceRegistryBinding, corecontracts.LandlordAccountsBinding, corecontracts.TenantAccountsBinding, corecontracts.CurrentIdentityBinding, corecontracts.PermissionCheckerBinding},
 	}
 }
 func (p *TenancyProvider) Register(app foundation.Application) {
@@ -189,7 +189,11 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 		if err != nil {
 			return nil, err
 		}
-		return repositories.NewTenants(coredatabase.SafeOrm(app.MakeOrm()), manager.SharedConnection())
+		accounts, err := makeService[corecontracts.LandlordAccountDirectory](app, corecontracts.LandlordAccountsBinding)
+		if err != nil {
+			return nil, err
+		}
+		return repositories.NewTenants(coredatabase.SafeOrm(app.MakeOrm()), manager.SharedConnection(), accounts)
 	})
 	app.Singleton(ManageBinding, func(app foundation.Application) (any, error) {
 		repo, storage, locks, err := dependencies(app)
@@ -212,7 +216,7 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 		return manage, nil
 	})
 	// Every registered tenant permission catalogue is installed through the
-	// core installer port (Access binds it); without one nothing is installed.
+	// optional core installer port; without one nothing is installed.
 	app.Singleton(PermissionsBinding, func(app foundation.Application) (any, error) {
 		repo, _, locks, err := dependencies(app)
 		if err != nil {
@@ -325,6 +329,13 @@ func makeService[T any](app foundation.Application, key string) (T, error) {
 		return zero, err
 	}
 	service, ok := value.(T)
+	if ok {
+		reflected := reflect.ValueOf(service)
+		switch reflected.Kind() {
+		case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+			ok = !reflected.IsNil()
+		}
+	}
 	if !ok {
 		return zero, &BindingTypeError{Binding: key, Expected: reflect.TypeFor[T]().String(), Actual: fmt.Sprintf("%T", value)}
 	}

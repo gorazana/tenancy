@@ -2,11 +2,11 @@ package requests
 
 import (
 	contractshttp "github.com/goravel/framework/contracts/http"
-	"net/mail"
 	corecontracts "github.com/gorazana/core/contracts"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
+	"net/mail"
 	"strconv"
 	"strings"
 	"time"
@@ -100,7 +100,7 @@ func LandlordConfirmation(ctx contractshttp.Context, field ...string) error {
 }
 
 // ParseTenantOwner reads the owner's name and email. It reads no password:
-// Access generates a temporary one (PWD-01), and a password field a client
+// The identity provider generates a temporary one (PWD-01), and a password field a client
 // still sends is ignored, never echoed back.
 func ParseTenantOwner(ctx contractshttp.Context) (corecontracts.TenantOwnerInput, error) {
 	in := corecontracts.TenantOwnerInput{Name: strings.TrimSpace(ctx.Request().Input("owner_name")), Email: strings.ToLower(strings.TrimSpace(ctx.Request().Input("owner_email")))}

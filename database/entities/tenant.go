@@ -100,14 +100,3 @@ type Database struct {
 }
 
 func (Database) TableName() string { return "tenant_databases" }
-
-// Operator is a read-only projection of the landlord users table (owned by
-// access) for membership checks and operator listings; tenancy never writes it.
-type Operator struct {
-	ID     uint    `gorm:"column:id;primaryKey"`
-	Name   string  `gorm:"column:name"`
-	Email  string  `gorm:"column:email"`
-	Status *string `gorm:"column:status"`
-}
-
-func (Operator) TableName() string { return "users" }
