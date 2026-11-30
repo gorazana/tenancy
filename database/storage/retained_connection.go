@@ -97,6 +97,11 @@ func retainedSQLiteDSN(profile database.Config, timeout time.Duration) (string, 
 			}
 		}
 		filename = u.Path
+		// A hierarchical drive URI spells its path /C:/..., while Windows
+		// filesystem operations expect C:/....
+		if strings.HasPrefix(filename, "/") && filepath.VolumeName(filename[1:]) != "" {
+			filename = filename[1:]
+		}
 		if u.Opaque != "" {
 			filename, err = url.PathUnescape(u.Opaque)
 			if err != nil {
@@ -120,12 +125,17 @@ func retainedSQLiteDSN(profile database.Config, timeout time.Duration) (string, 
 	}
 	// The stat supplies a useful missing-file error; mode=ro, not that stat,
 	// prevents creation if the file disappears before SQLite opens it.
-	u := url.URL{Scheme: "file", Path: filename}
+	u := sqliteFileURL(filename)
 	u.RawQuery = url.Values{
 		"mode": {"ro"}, "cache": {"private"}, "_txlock": {"deferred"},
 		"_pragma": {"query_only(1)", "busy_timeout(" + strconv.FormatInt(max(1, timeout.Milliseconds()), 10) + ")"},
 	}.Encode()
 	return u.String(), nil
+}
+
+// OmitHost preserves drive-qualified paths as file:C:/... in SQLite DSNs.
+func sqliteFileURL(filename string) url.URL {
+	return url.URL{Scheme: "file", OmitHost: true, Path: filepath.ToSlash(filename)}
 }
 
 func retainedPostgresConfig(profile retainedProfile, timeout time.Duration) (*pgx.ConnConfig, error) {

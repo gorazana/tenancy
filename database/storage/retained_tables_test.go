@@ -57,7 +57,7 @@ func TestRetainedInspectorIncludesArchivedAndTransferPlacements(t *testing.T) {
 	directory := t.TempDir()
 	landlord := filepath.Join(directory, "landlord.sqlite")
 	shared := filepath.Join(directory, "shared.sqlite")
-	archived := filepath.Join(directory, "archived ?# store.sqlite")
+	archived := filepath.Join(directory, "archived %# store.sqlite")
 	pending := filepath.Join(directory, "pending.sqlite")
 	cleanup := filepath.Join(directory, "cleanup.sqlite")
 	const id = "11111111-1111-4111-8111-111111111111"
@@ -76,11 +76,16 @@ func TestRetainedInspectorIncludesArchivedAndTransferPlacements(t *testing.T) {
 	retainedFixture(t, cleanup, `CREATE TABLE cc_unrelated (value TEXT)`)
 
 	before := make(map[string][]byte)
+	modes := make(map[string]os.FileMode)
 	for _, filename := range []string{landlord, shared, archived, pending, cleanup} {
 		if err := os.Chmod(filename, 0o640); err != nil {
 			t.Fatal(err)
 		}
-		var err error
+		info, err := os.Stat(filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		modes[filename] = info.Mode().Perm()
 		before[filename], err = os.ReadFile(filename)
 		if err != nil {
 			t.Fatal(err)
@@ -144,7 +149,7 @@ func TestRetainedInspectorIncludesArchivedAndTransferPlacements(t *testing.T) {
 			t.Errorf("inspection changed database %s: %v", filepath.Base(filename), err)
 		}
 		info, err := os.Stat(filename)
-		if err != nil || info.Mode().Perm() != 0o640 {
+		if err != nil || info.Mode().Perm() != modes[filename] {
 			t.Errorf("inspection changed database mode: %v", err)
 		}
 	}
@@ -367,9 +372,9 @@ func TestRetainedInspectorCanceledBeforeOpen(t *testing.T) {
 }
 
 func TestRetainedInspectorSQLiteOpenerIsActuallyReadOnly(t *testing.T) {
-	filename := filepath.Join(t.TempDir(), "data ?#.sqlite")
+	filename := filepath.Join(t.TempDir(), "data %#.sqlite")
 	retainedFixture(t, filename, `CREATE TABLE archive_items (value TEXT)`, `INSERT INTO archive_items VALUES ('kept')`)
-	u := url.URL{Scheme: "file", Path: filename}
+	u := sqliteFileURL(filename)
 	u.RawQuery = "mode=rwc"
 	pool, err := openRetainedDatabase(context.Background(), retainedProfile{config: database.Config{Driver: "SQLite", Dsn: u.String()}}, time.Second)
 	if err != nil {
@@ -518,7 +523,7 @@ func TestRetainedInspectorRefusesSQLiteInitializationStatements(t *testing.T) {
 	directory := t.TempDir()
 	filename := filepath.Join(directory, "existing.sqlite")
 	retainedFixture(t, filename, `CREATE TABLE archive_items (value TEXT)`)
-	u := url.URL{Scheme: "file", Path: filename}
+	u := sqliteFileURL(filename)
 	u.RawQuery = url.Values{"_pragma": {"query_only(1); ATTACH DATABASE '" + filepath.Join(directory, "must-not-exist.sqlite") + "' AS extra"}}.Encode()
 	options := retainedOptions(filename)
 	options.Connections["landlord"] = database.Config{Driver: "SQLite", Dsn: u.String()}

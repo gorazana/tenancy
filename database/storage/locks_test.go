@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -103,12 +104,12 @@ func TestLocksNamespaceByLandlordAndHashUntrustedKeys(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(file.Name()) != 69 || !strings.HasSuffix(file.Name(), ".lock") || info.Mode().Perm() != 0600 {
+		if len(file.Name()) != 69 || !strings.HasSuffix(file.Name(), ".lock") || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 			t.Fatalf("insecure lock file: %s, mode %v", file.Name(), info.Mode())
 		}
 	}
 	info, err := os.Stat(directory)
-	if err != nil || info.Mode().Perm() != 0700 {
+	if err != nil || !info.IsDir() || (runtime.GOOS != "windows" && info.Mode().Perm() != 0700) {
 		t.Fatalf("insecure lock directory: %v, %v", info, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

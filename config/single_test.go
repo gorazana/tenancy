@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -23,7 +24,7 @@ func TestSingleDefaultPersistsWithoutReplacement(t *testing.T) {
 	if readDefault(file) != 17 {
 		t.Fatal("changed default")
 	}
-	if st, err := os.Stat(file); err != nil || st.Mode().Perm() != 0600 {
+	if st, err := os.Stat(file); err != nil || !st.Mode().IsRegular() || (runtime.GOOS != "windows" && st.Mode().Perm() != 0600) {
 		t.Fatalf("unsafe file: %v %v", st, err)
 	}
 	if deploymentMode("multi", file) != "invalid" {
