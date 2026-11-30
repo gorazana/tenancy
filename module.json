@@ -2,7 +2,11 @@
   "schema": 1,
   "key": "tenancy",
   "area": "platform",
-  "version": "0.2.0",
+  "version": "0.3.0",
+  "core": "^0.5 || ^0.6",
+  "facades": {
+    "Manager": "tenancy.manager"
+  },
   "title": "{tenantLabelPlural}",
   "summary": "Tenant domains, tiers, access, provisioning and database placement or transfers.",
   "defaultGroup": "platform",

@@ -1,6 +1,7 @@
 package tenancymodule
 
 import (
+	"bytes"
 	"embed"
 	"io/fs"
 
@@ -16,12 +17,19 @@ import (
 //go:embed resources/lang/*.json
 var lang embed.FS
 
+//go:embed module.json
+var packageManifest []byte
+
+type packageDescriptor struct{ module.Definition }
+
+func (packageDescriptor) PackageManifestData() []byte { return bytes.Clone(packageManifest) }
+
 func Module() module.Module {
 	catalogue, err := fs.Sub(lang, "resources/lang")
 	if err != nil {
 		panic(err)
 	}
-	return module.Definition{
+	definition := module.Definition{
 		Key: "tenancy", Catalogue: catalogueMetadata(), ConfigureFramework: config.Register,
 		SensitiveContextKeys: middleware.LogContextKeys(),
 		DiagnosticTables:     retainedTableInspector,
@@ -36,4 +44,5 @@ func Module() module.Module {
 			&providers.TenancyDocumentVocabularyProvider{},
 		},
 	}
+	return packageDescriptor{definition}
 }

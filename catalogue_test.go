@@ -29,7 +29,7 @@ func TestPublishedManifestRequiresIdentityCapabilitiesWithoutProviderModule(t *t
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Version != catalogueMetadata().Version || manifest.Version != "0.2.0" {
+	if manifest.Version != catalogueMetadata().Version || manifest.Version != "0.3.0" {
 		t.Fatalf("manifest and catalogue versions differ: %s / %s", manifest.Version, catalogueMetadata().Version)
 	}
 	if len(manifest.Requires.Modules) != 0 {

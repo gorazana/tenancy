@@ -2,8 +2,8 @@
 
 Standalone Go package `github.com/gorazana/tenancy`, extracted from
 `elcomware/enterprise-starter` main at `d1e7d9d1d755615f44a76e916f890f6414802610`.
-The module key remains `tenancy`; the package version is `0.2.0`.
-Core is pinned to `v0.4.0`.
+The module key remains `tenancy`; the package version is `0.3.0`.
+The Go module pins Core `v0.5.0` and supports the 0.5 and 0.6 runtime lines. Use a v0.6-compatible Gorazana CLI to read the package manifest.
 
 The following guide describes the module inside a consuming application.
 Run application commands such as `go run . artisan ...` from that application's
@@ -13,6 +13,10 @@ root (for development, `testbench/app`), rather than from this package.
 
 The landlord side of multi-tenancy: tenants, exact domains, tiers and
 licences, operator access, tenant storage and journaled database moves.
+
+## Go facade
+
+Import `github.com/gorazana/tenancy/facades` and call `facades.Manager()` in a booted app. The accessor resolves `tenancy.manager` and returns the application’s `*storage.Manager` and an error.
 
 ## Contents
 
@@ -1356,7 +1360,7 @@ worker integration.
 
 ### GitHub Actions
 
-The workflow runs separate `defender` and `fakeauth` profiles on Core `v0.4.0`.
+The workflow runs separate `defender` and `fakeauth` profiles on Core `v0.6.0`.
 The fakeauth profile never checks out Defender. The Defender profile retains the
 production login-page and sign-in smoke test. Configure `GORAZANA_CI_TOKEN` or
 `GORAZANA_READ_TOKEN` with read access to the required private repositories:
