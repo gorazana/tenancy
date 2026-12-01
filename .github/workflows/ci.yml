@@ -1,5 +1,14 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_minor:
+        description: Create the next minor tag after every verification job succeeds
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -20,6 +29,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
       GIT_TERMINAL_PROMPT: '0'
       GOWORK: 'off'
+      GOTOOLCHAIN: local
       GOMAXPROCS: '2'
       GOFLAGS: '-p=2'
       TESTBENCH_APP: .testbench/app
@@ -38,6 +48,9 @@ jobs:
         with:
           path: tenancy
           persist-credentials: false
+      - name: Verify release guard
+        working-directory: tenancy
+        run: python3 -m unittest discover -s .github/scripts -p 'test_tag_package_release.py' -v
       - name: Check out the optional Defender provider
         if: matrix.provider == 'defender'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -146,6 +159,7 @@ jobs:
         run: test ! -f testbench-serve.log || tail -n 100 testbench-serve.log
 
   windows:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -195,3 +209,31 @@ jobs:
       - name: Run the Windows package test bench
         shell: pwsh
         run: ./core/.github/scripts/verify-windows.ps1 -Core ./core -Package ./tenancy -WithPackage ./core/testdata/fakeauth
+
+  # Minor releases require manual opt-in and an actual [release:next-minor] main commit.
+  # Every testbench profile and Windows must succeed for that exact commit.
+  tag_minor_release:
+    needs: [testbench, windows]
+    if: >-
+      always() && !cancelled() &&
+      github.event_name == 'workflow_dispatch' && inputs.release_minor &&
+      github.repository == 'gorazana/tenancy' &&
+      github.ref == 'refs/heads/main' &&
+      needs.testbench.result == 'success' && needs.windows.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: tenancy-minor-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify release guard
+        run: python3 -m unittest discover -s .github/scripts -p 'test_tag_package_release.py' -v
+      - name: Create the next immutable minor tag for the verified main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/tag-package-release.py

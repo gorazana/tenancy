@@ -1382,6 +1382,26 @@ its profile. Update the checkout repository names and `GOPRIVATE` pattern to
 match the private forks. Private-repository CI checks for this credential before
 running its gates.
 
+### Minor releases
+
+Linux testbench profiles run for pushes, pull requests and manual workflow runs.
+Windows verification runs only for tag pushes and manual workflow runs.
+
+To prepare a minor release, set `module.json`'s version to the next stable
+`0.N.0` version and include `[release:next-minor]` in the actual commit on
+`main`. The existing release baseline is `v0.3.0`, so the next release is
+`v0.4.0`. Then run the `ci` workflow manually on `main` with `release_minor`
+set to `true`. The default is `false`; pushes and pull requests cannot create
+a release tag, even when their commit contains the marker.
+
+The release job waits for every Linux profile and Windows verification to
+succeed. It checks the approved commit message through GitHub, requires that
+`main` still points to the verified commit, and reads the declared version
+from that commit's `module.json`. It creates only the next stable minor tag.
+Existing tags are immutable: a rerun for the same tag and commit is a no-op,
+while a conflicting tag or a second minor release of the same commit fails.
+A moved `main` requires a new workflow run for its current commit.
+
 ## Limitations
 
 - No DNS, TLS or reverse-proxy provisioning; no wildcard domain discovery or
