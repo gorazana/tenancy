@@ -16,7 +16,7 @@ jobs:
       matrix:
         provider: [fakeauth, defender]
     env:
-      GOPRIVATE: github.com/gorazana/*
+      GOPRIVATE: ${{ github.event.repository.private && 'github.com/gorazana/*' || '' }}
       GH_TOKEN: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
       GIT_TERMINAL_PROMPT: '0'
       GOWORK: 'off'
@@ -27,6 +27,7 @@ jobs:
       FAKEAUTH_TEST_ONLY: ${{ matrix.provider == 'fakeauth' && '1' || '0' }}
     steps:
       - name: Check private repository access is configured
+        if: github.event.repository.private
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo '::error::Set GORAZANA_CI_TOKEN or GORAZANA_READ_TOKEN as a repository secret with read access to core and tenancy, plus defender for its compatibility profile.'
@@ -44,7 +45,7 @@ jobs:
           repository: gorazana/defender
           ref: e3d122c7c962aa72199cc23bf99081a5ac3ae621
           path: defender
-          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
+          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
       - name: Check out core
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -52,9 +53,10 @@ jobs:
           repository: gorazana/core
           ref: ${{ env.CORE_CANDIDATE }}
           path: core
-          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
+          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
       - name: Configure private Go module access
+        if: github.event.repository.private
         run: gh auth setup-git --hostname github.com
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
@@ -147,7 +149,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     env:
-      GOPRIVATE: github.com/gorazana/*
+      GOPRIVATE: ${{ github.event.repository.private && 'github.com/gorazana/*' || '' }}
       GH_TOKEN: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
       GIT_TERMINAL_PROMPT: '0'
       GOWORK: 'off'
@@ -158,6 +160,7 @@ jobs:
       FAKEAUTH_TEST_ONLY: '1'
     steps:
       - name: Configure private Go module access
+        if: github.event.repository.private
         shell: pwsh
         run: |
           if (-not $env:GH_TOKEN) { throw 'Set GORAZANA_CI_TOKEN or GORAZANA_READ_TOKEN with read access to the private Gorazana dependencies.' }
@@ -173,7 +176,7 @@ jobs:
           repository: gorazana/core
           ref: ${{ env.CORE_CANDIDATE }}
           path: core
-          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
+          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:

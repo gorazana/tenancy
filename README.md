@@ -1307,9 +1307,18 @@ binding constant from `core/contracts`; never import Tenancy.
 
 ## Testing
 
-Use Go 1.26.11, Node 22 and Core's native `gorazana testbench` commands.
-Configure Git authentication and `GOPRIVATE=github.com/gorazana/*` for these
-private repositories. Package `go.mod` files contain no local replacements.
+Use Go 1.26.11, Goravel `v1.18.0`, Node 22 and Core's native
+`gorazana testbench` commands. Public Gorazana repositories use the normal Go
+module proxy and do not require a GitHub token or `GOPRIVATE`. Package `go.mod`
+files contain no local replacements.
+
+Only when working with private forks, authenticate Git and set `GOPRIVATE` to
+the private module paths (replace the example owner with your fork's owner):
+
+```bash
+gh auth setup-git --hostname github.com
+export GOPRIVATE=github.com/your-private-owner/*
+```
 
 From this package directory, the standalone Go suite is:
 
@@ -1360,12 +1369,18 @@ worker integration.
 
 ### GitHub Actions
 
-The workflow runs separate `defender` and `fakeauth` profiles on Core `v0.6.0`.
-The fakeauth profile never checks out Defender. The Defender profile retains the
-production login-page and sign-in smoke test. Configure `GORAZANA_CI_TOKEN` or
-`GORAZANA_READ_TOKEN` with read access to the required private repositories:
-Core and Tenancy for the alternative profile, plus Defender for its profile.
-The workflow reports missing credentials as a failure before running its gates.
+The workflow runs separate `defender` and `fakeauth` profiles against a pinned
+Core commit. The fakeauth profile never checks out Defender. The Defender profile
+retains the production login-page and sign-in smoke test. Public repositories
+use the standard Actions token for sibling checkouts, with no custom token
+required. The private-repository credential preflight and Git authentication
+setup are skipped for public repositories.
+
+For private forks, configure `GORAZANA_CI_TOKEN` or `GORAZANA_READ_TOKEN` with
+read access to Core and Tenancy for the alternative profile, plus Defender for
+its profile. Update the checkout repository names and `GOPRIVATE` pattern to
+match the private forks. Private-repository CI checks for this credential before
+running its gates.
 
 ## Limitations
 
