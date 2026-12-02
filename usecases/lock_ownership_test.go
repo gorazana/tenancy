@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/domain"
 )
 
@@ -39,7 +39,7 @@ func TestResolveReturnsLockOwnership(t *testing.T) {
 	if scoped.Value(ownerMark{}) != "tenant:7" {
 		t.Fatal("EnterTenant scope lost the lock owner's context")
 	}
-	if scope, ok := corecontracts.TenantScopeFrom(scoped); !ok || scope.TenantID != 7 {
+	if scope := kernelscope.From(scoped); !(scope.Tenant != 0) || uint(scope.Tenant) != 7 {
 		t.Fatal("EnterTenant scope missing")
 	}
 }

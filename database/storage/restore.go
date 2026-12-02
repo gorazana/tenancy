@@ -12,10 +12,13 @@ import (
 	"io"
 	"math"
 	"slices"
-	corecontracts "github.com/gorazana/core/contracts"
 	"strconv"
 	"strings"
 	"time"
+
+	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/tenancy/contracts"
 )
 
 // SnapshotSchemas lists the registered tables an archive must hold, in
@@ -93,16 +96,17 @@ func (m *Manager) RestoreReceipt(ctx context.Context, marker corecontracts.Tenan
 	if _, err := m.restoreMarker(marker); err != nil {
 		return false, err
 	}
-	scope, ok := corecontracts.TenantScopeFrom(ctx)
-	if !ok {
+	scope := kernelscope.From(ctx)
+	store, selected := contracts.Store(ctx)
+	if scope.Tenant == 0 || !selected {
 		return false, errors.New("restore receipt requires a trusted tenant scope")
 	}
-	c, err := m.connection(scope.Connection)
+	c, err := m.connection(store)
 	if err != nil {
 		return false, err
 	}
 	var exists bool
-	err = c.pool.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+c.table(marker.Table)+" WHERE tenant_id = "+c.placeholder(1)+" AND operation_id = "+c.placeholder(2)+")", scope.TenantID, marker.OperationID).Scan(&exists)
+	err = c.pool.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+c.table(marker.Table)+" WHERE tenant_id = "+c.placeholder(1)+" AND operation_id = "+c.placeholder(2)+")", uint(scope.Tenant), marker.OperationID).Scan(&exists)
 	return exists, err
 }
 
@@ -110,8 +114,9 @@ func (m *Manager) RestoreReceipt(ctx context.Context, marker corecontracts.Tenan
 // target tenant's exclusive operation lock, after validating all archive hashes.
 // All registered target rows and the receipt commit together or all roll back.
 func (m *Manager) ImportSnapshot(ctx context.Context, sourceTenant uint, source corecontracts.TenantRestoreSource, marker corecontracts.TenantRestoreMarker) error {
-	scope, ok := corecontracts.TenantScopeFrom(ctx)
-	if !ok || sourceTenant == 0 || source == nil {
+	scope := kernelscope.From(ctx)
+	store, selected := contracts.Store(ctx)
+	if scope.Tenant == 0 || !selected || sourceTenant == 0 || source == nil {
 		return errors.New("restore requires trusted source and target tenants")
 	}
 	if _, err := m.restoreMarker(marker); err != nil {
@@ -121,7 +126,7 @@ func (m *Manager) ImportSnapshot(ctx context.Context, sourceTenant uint, source 
 	if err != nil {
 		return err
 	}
-	c, err := m.connection(scope.Connection)
+	c, err := m.connection(store)
 	if err != nil {
 		return err
 	}
@@ -159,13 +164,13 @@ func (m *Manager) ImportSnapshot(ctx context.Context, sourceTenant uint, source 
 		return err
 	}
 	var committed bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+c.table(marker.Table)+" WHERE tenant_id = "+c.placeholder(1)+" AND operation_id = "+c.placeholder(2)+")", scope.TenantID, marker.OperationID).Scan(&committed); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+c.table(marker.Table)+" WHERE tenant_id = "+c.placeholder(1)+" AND operation_id = "+c.placeholder(2)+")", uint(scope.Tenant), marker.OperationID).Scan(&committed); err != nil {
 		return err
 	}
 	if committed {
 		return nil
 	}
-	if err = deleteRows(ctx, tx, c, target, scope.TenantID); err != nil {
+	if err = deleteRows(ctx, tx, c, target, uint(scope.Tenant)); err != nil {
 		return err
 	}
 	// Retired tables travel as the archive recorded them. A target that
@@ -229,7 +234,7 @@ func (m *Manager) ImportSnapshot(ctx context.Context, sourceTenant uint, source 
 		if err != nil {
 			return err
 		}
-		err = importTable(ctx, tx, c, table, sourceTenant, scope.TenantID, stream, source)
+		err = importTable(ctx, tx, c, table, sourceTenant, uint(scope.Tenant), stream, source)
 		closeErr := stream.Close()
 		if err != nil {
 			return fmt.Errorf("restore table %s: %w", table.Name, err)
@@ -243,7 +248,7 @@ func (m *Manager) ImportSnapshot(ctx context.Context, sourceTenant uint, source 
 			}
 		}
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO "+c.table(marker.Table)+" (tenant_id,operation_id) VALUES ("+c.placeholder(1)+","+c.placeholder(2)+")", scope.TenantID, marker.OperationID); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO "+c.table(marker.Table)+" (tenant_id,operation_id) VALUES ("+c.placeholder(1)+","+c.placeholder(2)+")", uint(scope.Tenant), marker.OperationID); err != nil {
 		return err
 	}
 	return tx.Commit()

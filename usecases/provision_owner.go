@@ -3,10 +3,12 @@ package usecases
 import (
 	"context"
 	"fmt"
+	"time"
+
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
-	"time"
 )
 
 // ProvisionOwner coordinates an explicit landlord onboarding request with auth.
@@ -51,7 +53,7 @@ func (a *ProvisionOwner) Execute(ctx context.Context, id uint, input corecontrac
 	if err = a.storage.Migrate(ctx, tenant.Connection); err != nil {
 		return 0, "", err
 	}
-	scoped := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant.ID, Connection: tenant.Connection})
+	scoped := contracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant.ID)), tenant.Connection)
 	owner, temporary, err := a.accounts.ProvisionOwner(scoped, input)
 	if err != nil {
 		return owner, "", err
@@ -80,7 +82,7 @@ func (a *ProvisionOwner) ResetPassword(ctx context.Context, id uint) (string, er
 	if err = tenant.CheckAccessAt(time.Now()); err != nil {
 		return "", err
 	}
-	scoped := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant.ID, Connection: tenant.Connection})
+	scoped := contracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant.ID)), tenant.Connection)
 	return a.accounts.ResetOwnerPassword(scoped)
 }
 
@@ -100,6 +102,6 @@ func (a *ProvisionOwner) Owner(ctx context.Context, id uint) (corecontracts.Tena
 	if err = tenant.CheckAccessAt(time.Now()); err != nil {
 		return corecontracts.TenantOwnerSummary{}, false, err
 	}
-	scoped := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant.ID, Connection: tenant.Connection})
+	scoped := contracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant.ID)), tenant.Connection)
 	return a.accounts.Owner(scoped)
 }

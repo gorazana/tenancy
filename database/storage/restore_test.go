@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	corecontracts "github.com/gorazana/core/contracts"
 	"testing"
+
+	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 )
 
 type restoreRows struct {
@@ -34,7 +37,7 @@ func TestRestoreTransactionRewritesTenantAndNeverMutatesOtherTenant(t *testing.T
 	if _, err := c.pool.ExecContext(ctx, "INSERT INTO notes (tenant_id,id,value) VALUES (1,1,'alpha'),(2,1,'bravo'),(3,1,'previous')"); err != nil {
 		t.Fatal(err)
 	}
-	sourceCtx := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 1, Connection: "shared"})
+	sourceCtx := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(1)), "shared")
 	source := restoreRows{data: map[string][]byte{}}
 	if err := f.manager.Snapshot(sourceCtx, func(reader corecontracts.TenantSnapshotReader) error {
 		source.tables = reader.Tables()
@@ -49,7 +52,7 @@ func TestRestoreTransactionRewritesTenantAndNeverMutatesOtherTenant(t *testing.T
 	}); err != nil {
 		t.Fatal(err)
 	}
-	targetCtx := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 3, Connection: "shared"})
+	targetCtx := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(3)), "shared")
 	marker := corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: "synthetic-restore"}
 	source.fail = true
 	if err := f.manager.ImportSnapshot(targetCtx, 1, source, marker); err == nil {

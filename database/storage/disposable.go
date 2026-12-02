@@ -13,6 +13,8 @@ import (
 	"github.com/goravel/framework/contracts/database/driver"
 	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 )
 
 func disposableName(operation string) string {
@@ -75,7 +77,7 @@ func (m *Manager) Disposable(ctx context.Context, tenant uint, operation string,
 	if err = m.Migrate(ctx, name); err != nil {
 		return err
 	}
-	scoped := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant, Connection: name})
+	scoped := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant)), name)
 	return consume(scoped, &disposableSession{manager: m, tenant: tenant, connection: name})
 }
 func (m *Manager) RecoverDisposable(ctx context.Context, operation string) error {
@@ -140,7 +142,7 @@ func (m *Manager) CleanupDisposableFiles(ctx context.Context, tenant uint, opera
 	if tenant == 0 || consume == nil {
 		return errors.New("disposable cleanup requires a trusted tenant and callback")
 	}
-	scoped := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant, Connection: disposableName(operation)})
+	scoped := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant)), disposableName(operation))
 	if err := consume(scoped); err != nil {
 		return err
 	}

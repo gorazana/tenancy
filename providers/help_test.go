@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
-	c "github.com/gorazana/core/contracts"
 	"strings"
 	"testing"
+
+	c "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 )
 
 func TestHelpChecksRejectWrongActorScopeAndCancellation(t *testing.T) {
@@ -19,7 +22,7 @@ func TestHelpChecksRejectWrongActorScopeAndCancellation(t *testing.T) {
 			}{
 				{context.Background(), c.NewHelpActor(0, 0, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), []string{"tenancy"})},
 				{context.Background(), c.NewHelpActor(1, 99, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), []string{"tenancy"})},
-				{c.WithTenantScope(context.Background(), c.TenantScope{TenantID: 2, Connection: "synthetic"}), c.NewHelpActor(1, 1, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), []string{"tenancy"})},
+				{tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(2)), "synthetic"), c.NewHelpActor(1, 1, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), []string{"tenancy"})},
 				{context.Background(), c.NewHelpActor(1, 0, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), nil)},
 			} {
 				done, err := task.Done(test.ctx, test.actor)
@@ -34,7 +37,7 @@ func TestHelpChecksRejectWrongActorScopeAndCancellation(t *testing.T) {
 			}
 			if task.Ability != "" {
 				tenant := uint(1)
-				ctx := c.WithTenantScope(context.Background(), c.TenantScope{TenantID: tenant, Connection: "synthetic"})
+				ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(tenant)), "synthetic")
 				if task.Audience == c.HelpPlatformOperator {
 					tenant = 0
 					ctx = context.Background()
@@ -47,7 +50,7 @@ func TestHelpChecksRejectWrongActorScopeAndCancellation(t *testing.T) {
 	}
 }
 func TestHelpCheckPreservesContextAndFailure(t *testing.T) {
-	ctx := c.WithTenantScope(context.Background(), c.TenantScope{TenantID: 7, Connection: "synthetic"})
+	ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(7)), "synthetic")
 	actor := c.NewHelpActor(3, 7, c.HelpMember, nil, []string{"tenancy"})
 	calls := 0
 	check := helpCheck(c.HelpMember, "", func(got context.Context, a c.HelpActor) (bool, error) {
@@ -100,7 +103,7 @@ func TestBrandingHelpUsesTenantProfileRouteAndAbility(t *testing.T) {
 		if task.Ability != "tenancy.profile.view" || task.Audience != c.HelpTenantAdmin || task.Href != "/settings/profile" || task.Guide != "tenancy.branding" || task.Done == nil {
 			t.Fatalf("branding task does not match its guide: %+v", task)
 		}
-		ctx := c.WithTenantScope(context.Background(), c.TenantScope{TenantID: 7, Connection: "synthetic"})
+		ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(7)), "synthetic")
 		actor := c.NewHelpActor(3, 7, c.HelpTenantAdmin, []string{"settings.branding.update"}, []string{"tenancy", "settings"})
 		if done, err := task.Done(ctx, actor); done || err == nil {
 			t.Fatal("branding completion accepted the former Settings ability")

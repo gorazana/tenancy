@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 )
 
 // retiredFixture leaves a removed module's two tables (parent and child, with
@@ -228,7 +230,7 @@ func TestTransferRefusesRetiredTablesWithDifferentColumns(t *testing.T) {
 // archive is a snapshot held in memory, as Backup holds one in an archive.
 func archive(t *testing.T, m *Manager, tenantID uint, connection string) restoreRows {
 	t.Helper()
-	ctx := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: tenantID, Connection: connection})
+	ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(tenantID)), connection)
 	source := restoreRows{data: map[string][]byte{}}
 	if err := m.Snapshot(ctx, func(reader corecontracts.TenantSnapshotReader) error {
 		source.tables = reader.Tables()
@@ -288,7 +290,7 @@ func TestSnapshotAndRestoreCarryRetiredTables(t *testing.T) {
 	wantLists, wantItems := []string{"1|first list", "2|<null>"}, []string{"10|1|first item", "11|2|second item"}
 	t.Run("into the store that holds the tables", func(t *testing.T) {
 		run(t, shared, "INSERT INTO old_lists (tenant_id,id,title) VALUES (3,5,'replaced')")
-		target := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 3, Connection: "shared"})
+		target := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(3)), "shared")
 		if err := f.manager.ImportSnapshot(target, 1, source, corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: "same-store"}); err != nil {
 			t.Fatal(err)
 		}
@@ -310,7 +312,7 @@ func TestSnapshotAndRestoreCarryRetiredTables(t *testing.T) {
 		}
 	})
 	t.Run("into a store that lacks the tables", func(t *testing.T) {
-		target := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 4, Connection: "isolated"})
+		target := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(4)), "isolated")
 		marker := corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: "new-store"}
 		// A failed import creates nothing.
 		source.fail = true
@@ -351,7 +353,7 @@ func TestSnapshotAndRestoreCarryRetiredTables(t *testing.T) {
 		empty := archive(t, f.manager, 9, "isolated")
 		// Its store gained the copies above; describe it as it was archived.
 		empty.tables = empty.tables[:2]
-		target := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 3, Connection: "shared"})
+		target := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(3)), "shared")
 		if err := f.manager.ImportSnapshot(target, 9, empty, corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: "clear"}); err != nil {
 			t.Fatal(err)
 		}
@@ -369,7 +371,7 @@ func TestRestoreRefusesUnknownAndMalformedRetiredTables(t *testing.T) {
 	ctx := context.Background()
 	shared := scoped(t, f.manager, "shared")
 	seedRetired(t, shared)
-	target := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 3, Connection: "isolated"})
+	target := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(3)), "isolated")
 	marker := func(id string) corecontracts.TenantRestoreMarker {
 		return corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: id}
 	}
@@ -433,7 +435,7 @@ func TestRestoreAcceptsAnArchiveWithPurgedTablesAndSkipsThem(t *testing.T) {
 	// The product after the purge and a rebuild: no retired record.
 	after := newFixture(t, receiptTable)
 	ctx := context.Background()
-	target := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 1, Connection: "shared"})
+	target := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(1)), "shared")
 	marker := corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: "pre-purge"}
 	if err := after.manager.ImportSnapshot(target, 1, source, marker); err == nil || !strings.Contains(err.Error(), "table set mismatch") {
 		t.Fatalf("an archive with unknown tables was accepted: %v", err)
@@ -497,7 +499,7 @@ func TestRetainedCopyTypesDoNotDependOnTheFirstOrganisation(t *testing.T) {
 		return corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: id}
 	}
 	scope := func(tenant uint, connection string) context.Context {
-		return corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant, Connection: connection})
+		return tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant)), connection)
 	}
 	if err := f.manager.ImportSnapshot(scope(7, "isolated"), 7, empty, marker("nulls-first")); err != nil {
 		t.Fatal(err)
@@ -558,7 +560,7 @@ func TestRetiredTablesAreCarriedParentsFirstWhateverTheDeclaredOrder(t *testing.
 	if err := f.manager.Cleanup(ctx, "shared", 1); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
-	target := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 1, Connection: "shared"})
+	target := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(1)), "shared")
 	if err := f.manager.ImportSnapshot(target, 1, source, corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: "order"}); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
@@ -590,7 +592,7 @@ func cycleScenario(t *testing.T, m *Manager, ctx context.Context) {
 	if err := m.Cleanup(ctx, "shared", 1); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
-	target := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 1, Connection: "shared"})
+	target := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(1)), "shared")
 	if err := m.ImportSnapshot(target, 1, source, corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: "cycle"}); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
@@ -641,7 +643,7 @@ func TestGuessedCopyDoesNotBlockMovesOrRestores(t *testing.T) {
 		bare.tables[i].Engine, bare.tables[i].ColumnTypes = "", nil
 	}
 	scope := func(tenant uint, connection string) context.Context {
-		return corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant, Connection: connection})
+		return tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant)), connection)
 	}
 	marker := func(id string) corecontracts.TenantRestoreMarker {
 		return corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: id}
@@ -723,7 +725,7 @@ func TestRestoreIntoARetiredTableIsVerifiedByReadingBack(t *testing.T) {
 	source := archive(t, f.manager, 1, "shared")
 	// The target holds the real table with another declaration.
 	retire(t, isolated, "CREATE TABLE old_lists (tenant_id INTEGER NOT NULL,id INTEGER NOT NULL,title INTEGER,PRIMARY KEY(tenant_id,id))")
-	target := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 1, Connection: "isolated"})
+	target := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(1)), "isolated")
 	err := f.manager.ImportSnapshot(target, 1, source, corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: "affinity"})
 	if err == nil || !strings.Contains(err.Error(), "restore verification failed for retained table old_lists") {
 		t.Fatalf("a value changed by column affinity was restored silently: %v", err)

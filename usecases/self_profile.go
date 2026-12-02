@@ -3,7 +3,7 @@ package usecases
 import (
 	"context"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/domain"
 )
 
@@ -17,17 +17,17 @@ type SelfProfile struct {
 }
 
 func (s SelfProfile) Read(ctx context.Context) (domain.Profile, error) {
-	scope, ok := corecontracts.TenantScopeFrom(ctx)
-	if !ok {
+	scope := kernelscope.From(ctx)
+	if scope.Tenant == 0 {
 		return domain.Profile{}, domain.ErrForbidden
 	}
-	return s.Profiles.Profile(ctx, scope.TenantID)
+	return s.Profiles.Profile(ctx, uint(scope.Tenant))
 }
 
 func (s SelfProfile) Save(ctx context.Context, in domain.Profile) (domain.Profile, error) {
-	scope, ok := corecontracts.TenantScopeFrom(ctx)
-	if !ok {
+	scope := kernelscope.From(ctx)
+	if scope.Tenant == 0 {
 		return in, domain.ErrForbidden
 	}
-	return s.Profiles.SaveProfile(ctx, scope.TenantID, in)
+	return s.Profiles.SaveProfile(ctx, uint(scope.Tenant), in)
 }

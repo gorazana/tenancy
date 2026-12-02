@@ -3,9 +3,12 @@ package storage
 import (
 	"bytes"
 	"context"
-	corecontracts "github.com/gorazana/core/contracts"
 	"strings"
 	"testing"
+
+	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 )
 
 func TestSnapshotIncludesOnlyScopedRowsAndRegisteredColumns(t *testing.T) {
@@ -15,7 +18,7 @@ func TestSnapshotIncludesOnlyScopedRowsAndRegisteredColumns(t *testing.T) {
 	if _, err := c.pool.ExecContext(ctx, "INSERT INTO notes (tenant_id,id,value) VALUES (1,1,'alpha'),(2,1,'other-tenant-secret')"); err != nil {
 		t.Fatal(err)
 	}
-	ctx = corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 1, Connection: "shared"})
+	ctx = tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(1)), "shared")
 	err := f.manager.Snapshot(ctx, func(source corecontracts.TenantSnapshotReader) error {
 		if len(source.Tables()) != 1 || source.Tables()[0].Name != "notes" {
 			t.Fatal("manifest tables missing")

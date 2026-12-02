@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
-	corecontracts "github.com/gorazana/core/contracts"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +17,9 @@ import (
 	"github.com/goravel/framework/contracts/database"
 	"github.com/goravel/framework/contracts/database/orm"
 	"github.com/goravel/framework/contracts/database/schema"
+	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	_ "github.com/ncruces/go-sqlite3/driver"
 	_ "github.com/ncruces/go-sqlite3/embed"
 )
@@ -234,7 +236,7 @@ func TestTenantDatabaseRequiresTrustedScope(t *testing.T) {
 	}
 	put(t, f.manager, 1, "shared", "notes", map[string]any{"id": 1, "value": "one"})
 	put(t, f.manager, 2, "shared", "notes", map[string]any{"id": 1, "value": "two"})
-	db, err := f.manager.TenantDatabase(corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 1, Connection: "shared"}))
+	db, err := f.manager.TenantDatabase(tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(1)), "shared"))
 	if err != nil || db.TenantID != 1 || db.Connection != "shared" {
 		t.Fatalf("scope not carried: %+v", db)
 	}
@@ -258,7 +260,7 @@ func TestMigrationsStayOnSelectedConnectionAndAreIdempotent(t *testing.T) {
 	if f.config.GetString("database.default") != "shared" || f.manager.SharedConnection() != "shared" {
 		t.Fatal("global connection changed")
 	}
-	if _, err := f.manager.TenantDatabase(corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 1, Connection: "file:/arbitrary/database"})); err == nil {
+	if _, err := f.manager.TenantDatabase(tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(1)), "file:/arbitrary/database")); err == nil {
 		t.Fatal("unconfigured connection accepted")
 	}
 	if _, err := f.orm.pool.Exec("CREATE TABLE unknown_data (tenant_id INTEGER, value TEXT)"); err != nil {
@@ -362,7 +364,7 @@ func TestConcurrentScopesNeverSwitchGlobalDatabase(t *testing.T) {
 		wg.Add(1)
 		go func(id uint, name string) {
 			defer wg.Done()
-			ctx := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: id, Connection: name})
+			ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(id)), name)
 			db, err := f.manager.TenantDatabase(ctx)
 			if err != nil {
 				errs <- err
@@ -489,7 +491,7 @@ func TestDeclaredLandlordTablesAreNotTenantTables(t *testing.T) {
 // delays it.
 func TestCachedConnectionLookupTakesNoLock(t *testing.T) {
 	f := newFixture(t)
-	scope := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 1, Connection: "isolated"})
+	scope := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(1)), "isolated")
 	f.manager.connectionMu.Lock()
 	done := make(chan error, 1)
 	go func() {
@@ -564,7 +566,7 @@ func TestConcurrentLookupsAndForget(t *testing.T) {
 					f.manager.forget("isolated")
 					continue
 				}
-				scope := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: uint(g + 1), Connection: name})
+				scope := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(uint(g+1))), name)
 				db, err := f.manager.TenantDatabase(scope)
 				if err != nil && strings.Contains(err.Error(), "removed while it was being opened") {
 					// A build that raced forget() is not published (PERF-F15d).

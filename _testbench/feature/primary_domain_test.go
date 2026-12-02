@@ -15,6 +15,8 @@ import (
 	"app/tests/packages/tenancy/feature/fixture"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	landlordmigrations "github.com/gorazana/tenancy/database/migrations/landlord"
 )
 
@@ -138,7 +140,7 @@ func TestTenantPrimaryDomain(t *testing.T) {
 	}
 	link := func() string {
 		t.Helper()
-		scoped := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: first.ID, Connection: first.Connection})
+		scoped := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(first.ID)), first.Connection)
 		got, err := urls.URL(scoped, "/inbox")
 		if err != nil {
 			t.Fatal(err)

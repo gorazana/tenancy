@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -55,7 +56,7 @@ func purgeBlock(tenant *domain.Tenant) string {
 }
 
 func (s Purges) validate(ctx context.Context, purge corecontracts.ModulePurge) error {
-	if _, scoped := corecontracts.TenantScopeFrom(ctx); scoped {
+	if kernelscope.From(ctx).Tenant != 0 {
 		return domain.ErrForbidden
 	}
 	if purge.Module == "" || s.Tenants == nil || s.Locks == nil || s.Storage == nil {
@@ -162,7 +163,7 @@ func (s Purges) inspectTenant(ctx context.Context, id uint, each func(context.Co
 	if purgeBlock(tenant) != "" {
 		return domain.ErrBusy
 	}
-	return each(corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant.ID, Connection: tenant.Connection}), tenant.ID)
+	return each(contracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant.ID)), tenant.Connection), tenant.ID)
 }
 
 // stores describes each connection once. dropped carries Purge's results.
@@ -278,7 +279,7 @@ func (s Purges) purgeTenant(ctx context.Context, purge corecontracts.ModulePurge
 	if entry.Blocked = purgeBlock(tenant); entry.Blocked != "" {
 		return entry
 	}
-	scoped := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant.ID, Connection: tenant.Connection})
+	scoped := contracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant.ID)), tenant.Connection)
 	if each != nil {
 		if err := each(scoped, tenant.ID); err != nil {
 			entry.Failed = err

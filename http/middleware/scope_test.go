@@ -8,10 +8,10 @@ import (
 
 	contractshttp "github.com/goravel/framework/contracts/http"
 	mockshttp "github.com/goravel/framework/mocks/http"
-	"github.com/stretchr/testify/mock"
-
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/tenancy/domain"
+	"github.com/stretchr/testify/mock"
 )
 
 func useIdentity(t *testing.T, err error) {
@@ -45,12 +45,33 @@ func scopeRequest(t *testing.T, tenant bool) (*mockshttp.Context, *mockshttp.Con
 
 func TestScopeAnswers503WhenIdentityIsUnavailable(t *testing.T) {
 	for _, tenant := range []bool{true, false} {
-		useIdentity(t, errors.Join(errors.New("authentication is required"), corecontracts.ErrUnavailable))
+		useIdentity(t, errors.Join(errors.New("authentication is required"), errs.New(errs.Unavailable, "tenancy.store.unavailable", "tenancy.errors.unavailable")))
 		ctx, request, response := scopeRequest(t, tenant)
 		response.EXPECT().Header("Retry-After", "5").Return(response).Once()
 		response.EXPECT().Header("Cache-Control", "no-store").Return(response).Once()
 		request.EXPECT().AbortWithStatusJson(503, corecontracts.APIErrorResponse{Message: "core.error_body_503"}).Once()
 		Scope().Handle(ctx)
+	}
+}
+
+func TestScopeKeepsJoinedStorageOutageAheadOfTypedDenial(t *testing.T) {
+	for realm, tenant := range map[string]bool{"tenant": true, "landlord": false} {
+		t.Run(realm, func(t *testing.T) {
+			useIdentity(t, errors.Join(
+				errs.New(errs.Forbidden, "access.denied", "access.denied"),
+				errs.New(errs.Unavailable, "tenancy.store.unavailable", "tenancy.errors.unavailable"),
+			))
+			ctx, request, response := scopeRequest(t, tenant)
+			status := 0
+			request.EXPECT().AbortWithStatus(mock.Anything).Run(func(code int) { status = code }).Maybe()
+			request.EXPECT().AbortWithStatusJson(mock.Anything, mock.Anything).Run(func(code int, _ any) { status = code }).Maybe()
+			response.EXPECT().Header("Retry-After", "5").Return(response).Maybe()
+			response.EXPECT().Header("Cache-Control", "no-store").Return(response).Maybe()
+			Scope().Handle(ctx)
+			if status != 503 {
+				t.Fatalf("joined typed denial/outage answered %d, want 503", status)
+			}
+		})
 	}
 }
 

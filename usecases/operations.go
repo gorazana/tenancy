@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -43,7 +44,7 @@ func (o *Operations) EnterTenant(ctx context.Context, tenantID uint) (context.Co
 		}
 		return nil, nil, fmt.Errorf("entering tenant %d: %w", tenantID, err)
 	}
-	scoped := corecontracts.WithTenantScope(owned, corecontracts.TenantScope{TenantID: tenant.ID, Connection: tenant.Connection})
+	scoped := contracts.WithStore(kernelscope.WithTenant(owned, kernelscope.TenantID(tenant.ID)), tenant.Connection)
 	return scoped, release, nil
 }
 

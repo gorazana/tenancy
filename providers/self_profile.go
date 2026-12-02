@@ -7,6 +7,7 @@ import (
 	coreauthz "github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
 	corehttp "github.com/gorazana/core/http"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/tenancy/http/controllers"
 	"github.com/gorazana/tenancy/usecases"
@@ -32,7 +33,7 @@ func registerSelfProfile(app foundation.Application) {
 
 func bootSelfProfile(app foundation.Application, checker corecontracts.PermissionChecker, registry corecontracts.WorkspaceRegistry) error {
 	coreauthz.RegisterPermissions(app.MakeGate(), selfProfilePermissions, func(ctx context.Context) (uint, error) {
-		if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+		if kernelscope.From(ctx).Tenant == 0 {
 			return 0, corehttp.ErrUnauthenticated
 		}
 		return corehttp.UserID(ctx)

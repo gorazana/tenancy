@@ -9,7 +9,7 @@ import (
 func catalogueMetadata() module.CatalogueMetadata {
 	return module.CatalogueMetadata{
 		Area:         "platform",
-		Version:      "0.3.0",
+		Version:      "0.4.0",
 		Starter:      ">=1.0.0",
 		DefaultGroup: "platform",
 		Summary:      "Tenant domains, tiers, access, provisioning and database placement or transfers.",

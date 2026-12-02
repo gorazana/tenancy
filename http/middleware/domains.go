@@ -3,15 +3,18 @@ package middleware
 import (
 	"context"
 	"errors"
+	"strconv"
+	"sync"
+
 	contractshttp "github.com/goravel/framework/contracts/http"
 	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/usecases"
-	"strconv"
-	"sync"
 )
 
 // Domains resolves the request realm before any authentication handler runs.
@@ -80,7 +83,7 @@ func DomainsFor(mode func() (string, uint)) contractshttp.Middleware {
 			ctx.Request().AbortWithStatus(404)
 			return
 		}
-		scoped := corecontracts.WithTenantScope(owned, corecontracts.TenantScope{TenantID: tenant.ID, Connection: tenant.Connection})
+		scoped := tenancycontracts.WithStore(kernelscope.WithTenant(owned, kernelscope.TenantID(tenant.ID)), tenant.Connection)
 		ctx.WithContext(context.WithValue(scoped, tenantKey{}, tenant))
 		ctx.Request().Next()
 	}}
@@ -138,7 +141,7 @@ func resolutionFailed(ctx contractshttp.Context, host, outcome, reason string, e
 		logUnavailable(ctx, "Tenant resolution ("+reason+")", err)
 		return
 	}
-	corehttp.Log(ctx).Warningf("Tenant resolution failed for %s (%s, correlation %s): %v", host, reason, corehttp.CorrelationID(ctx), err)
+	corehttp.Log(ctx).Warningf("Tenant resolution failed for %s (%s, correlation %s): %v", host, reason, kernelscope.From(ctx).Correlation, err)
 	corehttp.Audit(ctx, corecontracts.AuditEvent{Type: "tenancy.resolution.failed", Module: "tenancy", Action: "resolution.failed", Outcome: outcome,
 		ActorRealm: corecontracts.AuditAnonymous, SubjectKind: "host", SubjectLabel: host, Metadata: map[string]string{"reason": reason}})
 }

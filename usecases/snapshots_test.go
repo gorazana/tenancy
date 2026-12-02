@@ -3,9 +3,12 @@ package usecases
 import (
 	"context"
 	"errors"
-	corecontracts "github.com/gorazana/core/contracts"
-	"github.com/gorazana/tenancy/domain"
 	"testing"
+
+	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/tenancy/contracts"
+	"github.com/gorazana/tenancy/domain"
 )
 
 type snapshotStorageFunc func(context.Context, func(corecontracts.TenantSnapshotReader) error) error
@@ -17,8 +20,10 @@ func TestSnapshotHoldsTransferLockAndReleasesAfterFailure(t *testing.T) {
 	repo, _, locks := fixture()
 	expected := errors.New("synthetic archive write failure")
 	service := Snapshots{Tenants: repo, Locks: locks, Storage: snapshotStorageFunc(func(ctx context.Context, consume func(corecontracts.TenantSnapshotReader) error) error {
-		scope, ok := corecontracts.TenantScopeFrom(ctx)
-		if !ok || scope.TenantID != 7 || scope.Connection != "shared" || locks.held != 1 || !locks.exclusive[0] {
+		scope := kernelscope.From(ctx)
+		ok := scope.Tenant != 0
+		store, selected := contracts.Store(ctx)
+		if !ok || !selected || uint(scope.Tenant) != 7 || store != "shared" || locks.held != 1 || !locks.exclusive[0] {
 			t.Fatal("snapshot is not fenced and scoped")
 		}
 		return consume(nil)
@@ -49,7 +54,7 @@ func TestSnapshotCapturesAnArchivedTenantWithoutChangingIt(t *testing.T) {
 	before := repo.tenant
 	captured := false
 	service := Snapshots{Tenants: repo, Locks: locks, Storage: snapshotStorageFunc(func(ctx context.Context, consume func(corecontracts.TenantSnapshotReader) error) error {
-		if scope, ok := corecontracts.TenantScopeFrom(ctx); !ok || scope.TenantID != 7 || locks.held != 1 || !locks.exclusive[len(locks.exclusive)-1] {
+		if scope := kernelscope.From(ctx); !(scope.Tenant != 0) || uint(scope.Tenant) != 7 || locks.held != 1 || !locks.exclusive[len(locks.exclusive)-1] {
 			t.Fatal("the archived tenant's snapshot is not fenced and scoped")
 		}
 		return consume(nil)

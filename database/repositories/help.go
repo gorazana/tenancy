@@ -2,10 +2,12 @@ package repositories
 
 import (
 	"context"
+	"strings"
+
 	c "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/database/entities"
-	"strings"
 )
 
 // HelpTenant selects the same first managed, unarchived tenant for all three
@@ -32,19 +34,19 @@ func HelpTier(ctx context.Context) (bool, error) {
 // HelpBranding returns only a boolean for the trusted current tenant. No
 // platform record, ID, logo reference or administration URL leaves this owner.
 func HelpBranding(ctx context.Context) (bool, error) {
-	scope, ok := c.TenantScopeFrom(ctx)
-	if !ok {
+	scope := kernelscope.From(ctx)
+	if scope.Tenant == 0 {
 		return false, c.ErrTenantUnavailable
 	}
 	var tenants []entities.Tenant
-	if err := facades.Orm().WithContext(ctx).Query().Model(&entities.Tenant{}).Where("id = ?", scope.TenantID).WhereNull("archived_at").Limit(1).Find(&tenants); err != nil {
+	if err := facades.Orm().WithContext(ctx).Query().Model(&entities.Tenant{}).Where("id = ?", uint(scope.Tenant)).WhereNull("archived_at").Limit(1).Find(&tenants); err != nil {
 		return false, err
 	}
 	if len(tenants) != 1 || strings.TrimSpace(tenants[0].Name) == "" {
 		return false, nil
 	}
 	var profiles []entities.Profile
-	if err := facades.Orm().WithContext(ctx).Query().Model(&entities.Profile{}).Where("tenant_id = ?", scope.TenantID).Limit(1).Find(&profiles); err != nil {
+	if err := facades.Orm().WithContext(ctx).Query().Model(&entities.Profile{}).Where("tenant_id = ?", uint(scope.Tenant)).Limit(1).Find(&profiles); err != nil {
 		return false, err
 	}
 	return len(profiles) == 1 && strings.TrimSpace(profiles[0].LogoPath) != "", nil

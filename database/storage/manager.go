@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	corecontracts "github.com/gorazana/core/contracts"
-	coredatabase "github.com/gorazana/core/database"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +18,9 @@ import (
 	"github.com/goravel/framework/contracts/database"
 	"github.com/goravel/framework/contracts/database/orm"
 	"github.com/goravel/framework/contracts/database/schema"
+	corecontracts "github.com/gorazana/core/contracts"
+	coredatabase "github.com/gorazana/core/database"
+	"github.com/gorazana/core/kernel/errs"
 )
 
 type Manager struct {
@@ -82,7 +83,7 @@ var connectionName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 
 // Reserved names belong to the landlord or the framework, never a tenant store.
 var reserved = map[string]bool{
-	"sessions": true,
+	"sessions":   true,
 	"migrations": true, "tenant_migrations": true, "tenant_storage_identity": true, "tenant_retained_copies": true, "jobs": true, "failed_jobs": true, "job_batches": true,
 	"tenants": true, "tenant_domains": true, "tenant_restore_claims": true,
 	"tenant_landlord_access": true, "tenant_tiers": true, "tenant_memberships": true, "tenant_users": true, "tenant_transfers": true, "tenant_database_claims": true, "tenant_profiles": true, "tenant_databases": true, "tenant_tier_servers": true,
@@ -224,7 +225,7 @@ func (m *Manager) validateConnection(name string) error {
 	gen := m.misses.Gen()
 	found, err := m.resolve(context.Background(), name)
 	if err != nil {
-		return errors.Join(corecontracts.ErrUnavailable, fmt.Errorf("resolve tenant connection %q: %w", name, err))
+		return errs.Wrap(fmt.Errorf("resolve tenant connection %q: %w", name, err), errs.Unavailable, "tenancy.store.unavailable")
 	}
 	if !found {
 		m.misses.Add(name, gen)

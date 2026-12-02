@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -37,7 +38,7 @@ func urlFixture() (*urlMetadata, *URLs, context.Context) {
 		22: {Tenant: domain.Tenant{ID: 22, Connection: "isolated", Status: domain.StatusActive}, Domains: []domain.Domain{{Host: "other.example.test"}}},
 	}}
 	service := NewURLs(metadata, domain.PublicOriginConfig{AppURL: "https://platform.example.test/platform"})
-	ctx := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 11, Connection: "shared"})
+	ctx := contracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(11)), "shared")
 	return metadata, service, ctx
 }
 
@@ -52,7 +53,7 @@ func TestTenantURLsUseScopedRegisteredCanonicalHost(t *testing.T) {
 	if !reflect.DeepEqual(metadata.requested, []uint{11}) || metadata.rows[11].Domains[0].Host != "zeta.example.test" {
 		t.Fatalf("wrong tenant or mutated metadata: %+v", metadata)
 	}
-	other := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 22, Connection: "isolated"})
+	other := contracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(22)), "isolated")
 	got, err = service.URL(other, "/inbox?folder=notifications")
 	if err != nil || got != "https://other.example.test/inbox?folder=notifications" {
 		t.Fatalf("second tenant URL = %q, %v", got, err)

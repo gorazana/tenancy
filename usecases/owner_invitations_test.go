@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -28,7 +29,8 @@ type invitationAccounts struct {
 	corecontracts.TenantAccounts
 	ready, invited bool
 	lock           *invitationLock
-	scope          corecontracts.TenantScope
+	scope          kernelscope.Scope
+	store          string
 	input          corecontracts.TenantOwnerInput
 }
 
@@ -37,7 +39,8 @@ func (a *invitationAccounts) InviteOwner(ctx context.Context, in corecontracts.T
 	if !a.lock.held {
 		return 0, errors.New("tenant lock was released before inviting")
 	}
-	a.scope, _ = corecontracts.TenantScopeFrom(ctx)
+	a.scope = kernelscope.From(ctx)
+	a.store, _ = contracts.Store(ctx)
 	a.input = in
 	a.invited = true
 	return 42, nil
@@ -49,7 +52,7 @@ func TestOwnerInvitationUsesLockedTenantScopeAndNeverForwardsAPassword(t *testin
 	repo := &tenantRepository{tenant: domain.Tenant{ID: 7, Status: domain.StatusActive, Connection: "isolated"}}
 	op := NewProvisionOwner(repo, invitationStorage{}, locks, accounts)
 	id, err := op.Invite(context.Background(), 7, corecontracts.TenantOwnerInput{Name: "Ada", Email: "ada@example.test", Password: "must-not-be-forwarded"})
-	if err != nil || id != 42 || !accounts.invited || accounts.scope.TenantID != 7 || accounts.scope.Connection != "isolated" || accounts.input.Password != "" || locks.held {
+	if err != nil || id != 42 || !accounts.invited || uint(accounts.scope.Tenant) != 7 || accounts.store != "isolated" || accounts.input.Password != "" || locks.held {
 		t.Fatalf("invitation: %d, %v, %#v, lock=%v", id, err, accounts, locks.held)
 	}
 }

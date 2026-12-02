@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  CORE_CANDIDATE: c1cca83b7a4087d1f1966dcc1c583b89f21b7fb3
+  CORE_CANDIDATE: 8c610a1288d5522272a0c72e206573a5f4b46ed8
 
 jobs:
   testbench:
@@ -56,7 +56,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/defender
-          ref: e3d122c7c962aa72199cc23bf99081a5ac3ae621
+          ref: 0a95fb09ae96a57f81c9ff9bb4815b91c695e7d4
           path: defender
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
@@ -94,7 +94,7 @@ jobs:
       - run: ./gorazana testbench init --core ./core
       - name: Install Tenancy with the alternative provider
         if: matrix.provider == 'fakeauth'
-        run: ./gorazana testbench add core/testdata/fakeauth tenancy
+        run: ./gorazana testbench add core/testing/fixtures/fakeauth tenancy
       - name: Install Tenancy with Defender
         if: matrix.provider == 'defender'
         run: ./gorazana testbench add tenancy defender
@@ -208,7 +208,7 @@ jobs:
         run: go install github.com/gzuidhof/tygo@v0.2.21
       - name: Run the Windows package test bench
         shell: pwsh
-        run: ./core/.github/scripts/verify-windows.ps1 -Core ./core -Package ./tenancy -WithPackage ./core/testdata/fakeauth
+        run: ./core/.github/scripts/verify-windows.ps1 -Core ./core -Package ./tenancy -WithPackage ./core/testing/fixtures/fakeauth
 
   # Minor releases require manual opt-in and an actual [release:next-minor] main commit.
   # Every testbench profile and Windows must succeed for that exact commit.
