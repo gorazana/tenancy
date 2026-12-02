@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/usecases"
 )
@@ -55,23 +56,23 @@ func (s *CurrentProfile) Schema() corecontracts.ReadSourceSchema {
 	}
 }
 
-func (s *CurrentProfile) authorize(ctx context.Context, actor corecontracts.ReadActor) (corecontracts.TenantScope, error) {
-	scope, ok := corecontracts.TenantScopeFrom(ctx)
-	if !ok || actor.UserID == 0 || s.Permissions == nil {
-		return corecontracts.TenantScope{}, corecontracts.ErrReadAccessDenied
+func (s *CurrentProfile) authorize(ctx context.Context, actor corecontracts.ReadActor) (kernelscope.Scope, error) {
+	scope := kernelscope.From(ctx)
+	if scope.Tenant == 0 || actor.UserID == 0 || s.Permissions == nil {
+		return kernelscope.Scope{}, corecontracts.ErrReadAccessDenied
 	}
 	allowed, err := s.Permissions.Allows(ctx, actor.UserID, profileAbility)
 	if err != nil {
-		return corecontracts.TenantScope{}, err
+		return kernelscope.Scope{}, err
 	}
 	if !allowed {
-		return corecontracts.TenantScope{}, corecontracts.ErrReadAccessDenied
+		return kernelscope.Scope{}, corecontracts.ErrReadAccessDenied
 	}
 	return scope, nil
 }
 
-func (s *CurrentProfile) record(ctx context.Context, scope corecontracts.TenantScope, fields []string) (corecontracts.ReadRecord, error) {
-	details, err := s.Admin.Get(ctx, scope.TenantID)
+func (s *CurrentProfile) record(ctx context.Context, scope kernelscope.Scope, fields []string) (corecontracts.ReadRecord, error) {
+	details, err := s.Admin.Get(ctx, uint(scope.Tenant))
 	if err != nil {
 		return corecontracts.ReadRecord{}, readError(err)
 	}
@@ -152,7 +153,7 @@ func (s *CurrentProfile) OpenMedia(ctx context.Context, actor corecontracts.Read
 	if ref != logoRef {
 		return nil, "", corecontracts.ErrReadMediaUnavailable
 	}
-	data, mime, err := s.Admin.Logo(ctx, scope.TenantID)
+	data, mime, err := s.Admin.Logo(ctx, uint(scope.Tenant))
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil, "", corecontracts.ErrReadMediaUnavailable
 	}

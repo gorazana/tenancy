@@ -9,6 +9,7 @@ import (
 	"time"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/usecases"
@@ -161,13 +162,14 @@ func TestSwitcherTenantAccountNeverUsesItsIDAsALandlordIdentity(t *testing.T) {
 		current: &domain.Tenant{ID: 7, Name: "Northwind", Status: domain.StatusActive},
 		byUser:  map[uint][]domain.Tenant{42: {{ID: 99, Name: "Other tenant", Status: domain.StatusActive}}},
 	}
-	ctx := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 7, Connection: "tenant_store"})
+	ctx := contracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(7)), "tenant_store")
 	got, err := tenantDirectory(r).ForUser(ctx, 42)
 	want := []corecontracts.WorkspaceTenant{{ID: 7, Name: "Northwind", Current: true}}
 	if err != nil || !reflect.DeepEqual(got, want) || r.listedUser != 0 || r.domainIDs != nil {
 		t.Fatalf("tenant account = %#v, %v; landlord lookup = %d, %#v", got, err, r.listedUser, r.domainIDs)
 	}
-	if scope, _ := corecontracts.TenantScopeFrom(ctx); scope.TenantID != 7 || scope.Connection != "tenant_store" {
+	store, _ := contracts.Store(ctx)
+	if scope := kernelscope.From(ctx); uint(scope.Tenant) != 7 || store != "tenant_store" {
 		t.Fatal("listing changed the tenant scope")
 	}
 }

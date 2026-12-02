@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/gorazana/tenancy/usecases"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,8 +20,11 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	landlordmigrations "github.com/gorazana/tenancy/database/migrations/landlord"
 	"github.com/gorazana/tenancy/domain"
+	"github.com/gorazana/tenancy/usecases"
 )
 
 type apiClient struct {
@@ -240,7 +242,7 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 			t.Fatal(err)
 		}
 		defer release()
-		ctx := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: resolved.ID, Connection: resolved.Connection})
+		ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(resolved.ID)), resolved.Connection)
 		ownerID, _, err := accounts.ProvisionOwner(ctx, corecontracts.TenantOwnerInput{Name: tenant.Name + " owner", Email: email, Password: password})
 		if err != nil {
 			t.Fatal(err)
@@ -274,7 +276,7 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 			t.Fatal(err)
 		}
 		defer release()
-		ctx := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: resolved.ID, Connection: resolved.Connection})
+		ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(resolved.ID)), resolved.Connection)
 		store, err := facades.TenantDB(ctx)
 		if err != nil {
 			t.Fatal(err)

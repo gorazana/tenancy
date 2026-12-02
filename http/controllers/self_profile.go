@@ -5,9 +5,9 @@ import (
 	"os"
 
 	contractshttp "github.com/goravel/framework/contracts/http"
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/http/middleware"
 	"github.com/gorazana/tenancy/http/props"
@@ -25,7 +25,7 @@ type SelfProfileController struct {
 }
 
 func (*SelfProfileController) authorize(ctx contractshttp.Context, ability string) contractshttp.Response {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+	if kernelscope.From(ctx).Tenant == 0 {
 		return corehttp.NotFoundResponse(ctx)
 	}
 	if _, err := corehttp.UserID(ctx); err != nil {
@@ -84,7 +84,7 @@ func (c *SelfProfileController) UploadLogo(ctx contractshttp.Context) contractsh
 	if denied := c.authorize(ctx, "tenancy.profile.update"); denied != nil {
 		return denied
 	}
-	scope, _ := corecontracts.TenantScopeFrom(ctx)
+	scope := kernelscope.From(ctx)
 	file, err := ctx.Request().File("logo")
 	if err != nil {
 		return c.failure(ctx, &usecases.ProfileError{Fields: map[string]string{"logo": tr(ctx, "choose_an_image_to_upload")}}, nil)
@@ -94,7 +94,7 @@ func (c *SelfProfileController) UploadLogo(ctx contractshttp.Context) contractsh
 	}
 	data, err := os.ReadFile(file.File())
 	if err == nil {
-		err = c.Admin.SetLogo(ctx, scope.TenantID, data)
+		err = c.Admin.SetLogo(ctx, uint(scope.Tenant), data)
 	}
 	if err != nil {
 		return c.failure(ctx, err, nil)
@@ -106,8 +106,8 @@ func (c *SelfProfileController) RemoveLogo(ctx contractshttp.Context) contractsh
 	if denied := c.authorize(ctx, "tenancy.profile.update"); denied != nil {
 		return denied
 	}
-	scope, _ := corecontracts.TenantScopeFrom(ctx)
-	if err := c.Admin.RemoveLogo(ctx, scope.TenantID); err != nil {
+	scope := kernelscope.From(ctx)
+	if err := c.Admin.RemoveLogo(ctx, uint(scope.Tenant)); err != nil {
 		return c.failure(ctx, err, nil)
 	}
 	return landlordDone(ctx, tr(ctx, "done_logo_removed"), selfProfilePath)

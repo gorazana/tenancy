@@ -13,16 +13,19 @@ import (
 	"time"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/tenancy/contracts"
 )
 
 // Snapshot must be called while the tenant's exclusive operation lock is held.
 // Its transaction and reader cannot escape the callback.
 func (m *Manager) Snapshot(ctx context.Context, consume func(corecontracts.TenantSnapshotReader) error) error {
-	scope, ok := corecontracts.TenantScopeFrom(ctx)
-	if !ok || consume == nil {
+	scope := kernelscope.From(ctx)
+	store, selected := contracts.Store(ctx)
+	if scope.Tenant == 0 || !selected || consume == nil {
 		return errors.New("snapshot requires a trusted tenant scope and consumer")
 	}
-	c, err := m.connection(scope.Connection)
+	c, err := m.connection(store)
 	if err != nil {
 		return err
 	}
@@ -52,7 +55,7 @@ func (m *Manager) Snapshot(ctx context.Context, consume func(corecontracts.Tenan
 	if err = exemptIdleTimeout(ctx, tx, c.config.Driver); err != nil {
 		return err
 	}
-	reader := &snapshotReader{tx: tx, connection: c, tenantID: scope.TenantID, tables: tables, byName: byName}
+	reader := &snapshotReader{tx: tx, connection: c, tenantID: uint(scope.Tenant), tables: tables, byName: byName}
 	if err = consume(reader); err != nil {
 		return err
 	}

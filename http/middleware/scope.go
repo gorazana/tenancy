@@ -2,9 +2,9 @@ package middleware
 
 import (
 	"context"
-	"errors"
+
 	contractshttp "github.com/goravel/framework/contracts/http"
-	corecontracts "github.com/gorazana/core/contracts"
+	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/tenancy/domain"
@@ -60,7 +60,7 @@ var (
 // could not be resolved because the store is unavailable (PERF-F2): an
 // outage never reads as "signed out".
 func refuseIdentity(ctx contractshttp.Context, err error) {
-	if errors.Is(err, corecontracts.ErrUnavailable) || corehttp.Unavailable(ctx) || ctx.Err() != nil {
+	if coredatabase.IsUnavailable(err) || corehttp.Unavailable(ctx) || ctx.Err() != nil {
 		corehttp.AbortUnavailable(ctx)
 		return
 	}

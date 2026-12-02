@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -29,7 +30,7 @@ func (s Snapshots) Capture(ctx context.Context, tenantID uint, consume func(cont
 	if tenantID == 0 || consume == nil {
 		return domain.ErrInvalid
 	}
-	if _, scoped := corecontracts.TenantScopeFrom(ctx); scoped {
+	if kernelscope.From(ctx).Tenant != 0 {
 		return domain.ErrForbidden
 	}
 	ctx, release, err := s.Locks.Acquire(ctx, lockKey(tenantID), true)
@@ -60,6 +61,6 @@ func (s Snapshots) Capture(ctx context.Context, tenantID uint, consume func(cont
 	if s.Storage == nil {
 		return errors.New("tenant snapshot storage is unavailable")
 	}
-	scoped := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant.ID, Connection: tenant.Connection})
+	scoped := contracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant.ID)), tenant.Connection)
 	return s.Storage.Snapshot(scoped, func(reader corecontracts.TenantSnapshotReader) error { return consume(scoped, reader) })
 }

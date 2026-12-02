@@ -9,8 +9,8 @@ import (
 	"time"
 
 	contractshttp "github.com/goravel/framework/contracts/http"
-
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/http/middleware"
 	"github.com/gorazana/tenancy/usecases"
@@ -38,8 +38,8 @@ func (s *Tenants) ForUser(ctx context.Context, userID uint) ([]corecontracts.Wor
 	if s.Single {
 		return nil, nil
 	}
-	if scope, ok := corecontracts.TenantScopeFrom(ctx); ok {
-		tenant, err := s.manage.Get(ctx, scope.TenantID)
+	if scope := kernelscope.From(ctx); scope.Tenant != 0 {
+		tenant, err := s.manage.Get(ctx, uint(scope.Tenant))
 		if err != nil {
 			return nil, err
 		}
@@ -92,8 +92,8 @@ func (s *Tenants) Select(ctx context.Context, userID, tenantID uint) error {
 	if s.Single {
 		return domain.ErrForbidden
 	}
-	if scope, ok := corecontracts.TenantScopeFrom(ctx); ok {
-		if scope.TenantID == tenantID {
+	if scope := kernelscope.From(ctx); scope.Tenant != 0 {
+		if uint(scope.Tenant) == tenantID {
 			return nil
 		}
 		return domain.ErrForbidden

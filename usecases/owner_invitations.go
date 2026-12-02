@@ -6,6 +6,8 @@ import (
 	"time"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
 
@@ -43,7 +45,7 @@ func (a *ProvisionOwner) Invite(ctx context.Context, id uint, input corecontract
 	if err := a.storage.Migrate(ctx, tenant.Connection); err != nil {
 		return 0, err
 	}
-	scoped := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant.ID, Connection: tenant.Connection})
+	scoped := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant.ID)), tenant.Connection)
 	owner, err := invites.InviteOwner(scoped, corecontracts.TenantOwnerInput{Name: input.Name, Email: input.Email})
 	if err != nil {
 		return owner, err

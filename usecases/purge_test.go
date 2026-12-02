@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -88,8 +89,10 @@ func (s *purgeStore) ModuleRows(_ context.Context, connection string, tenant uin
 	return out, nil
 }
 func (s *purgeStore) PurgeModuleRows(ctx context.Context, connection string, tenant uint, tables []string) (map[string]int64, error) {
-	scope, ok := corecontracts.TenantScopeFrom(ctx)
-	if !ok || scope.TenantID != tenant || scope.Connection != connection {
+	scope := kernelscope.From(ctx)
+	ok := scope.Tenant != 0
+	store, selected := contracts.Store(ctx)
+	if !ok || !selected || uint(scope.Tenant) != tenant || store != connection {
 		return nil, errors.New("rows deleted outside the organisation's trusted scope")
 	}
 	if ctx.Value(purgeLockKey{}) != lockKey(tenant) {
@@ -153,7 +156,7 @@ func TestPurgeInspectCountsWithoutChanging(t *testing.T) {
 	purges, _, locks, store := purgeFixture()
 	var counted []uint
 	report, err := purges.Inspect(t.Context(), purgeRequest, func(ctx context.Context, id uint) error {
-		if scope, ok := corecontracts.TenantScopeFrom(ctx); !ok || scope.TenantID != id {
+		if scope := kernelscope.From(ctx); !(scope.Tenant != 0) || uint(scope.Tenant) != id {
 			t.Errorf("organisation %d counted without its scope", id)
 		}
 		counted = append(counted, id)
@@ -180,12 +183,14 @@ func TestPurgeWorksOneOrganisationAtATimeThenDrops(t *testing.T) {
 	purges, _, locks, store := purgeFixture()
 	var visited []uint
 	report, err := purges.Purge(t.Context(), purgeRequest, func(ctx context.Context, id uint) error {
-		scope, ok := corecontracts.TenantScopeFrom(ctx)
-		if !ok || scope.TenantID != id || ctx.Value(purgeLockKey{}) != lockKey(id) {
+		scope := kernelscope.From(ctx)
+		ok := scope.Tenant != 0
+		if !ok || uint(scope.Tenant) != id || ctx.Value(purgeLockKey{}) != lockKey(id) {
 			t.Errorf("organisation %d cleaned up without its scope and lock", id)
 		}
 		// The other modules' cleanup runs before the organisation's rows go.
-		if slices.Contains(store.log, fmt.Sprintf("rows %s %d", scope.Connection, id)) {
+		connection, _ := contracts.Store(ctx)
+		if slices.Contains(store.log, fmt.Sprintf("rows %s %d", connection, id)) {
 			t.Errorf("organisation %d rows were deleted before its cleanup", id)
 		}
 		visited = append(visited, id)
@@ -265,7 +270,7 @@ func TestPurgeLeavesBlockedAndFailedOrganisationsRecoverable(t *testing.T) {
 
 func TestPurgeRefusesATenantScopedCaller(t *testing.T) {
 	purges, _, _, _ := purgeFixture()
-	scoped := corecontracts.WithTenantScope(t.Context(), corecontracts.TenantScope{TenantID: 1, Connection: "shared"})
+	scoped := contracts.WithStore(kernelscope.WithTenant(t.Context(), kernelscope.TenantID(1)), "shared")
 	if _, err := purges.Purge(scoped, purgeRequest, nil); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("purge from a tenant scope = %v", err)
 	}

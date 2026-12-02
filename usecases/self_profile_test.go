@@ -5,7 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
 
@@ -41,7 +42,7 @@ func TestSelfProfileRequiresResolvedTenant(t *testing.T) {
 func TestSelfProfileUsesOnlyTheResolvedTenantAndAllowsEmptyDetails(t *testing.T) {
 	p := &selfProfiles{profile: domain.Profile{Contact: "Previous contact"}}
 	s := SelfProfile{Profiles: p}
-	ctx := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 7, Connection: "tenant_store"})
+	ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(7)), "tenant_store")
 	if got, err := s.Read(ctx); err != nil || got.Contact != "Previous contact" || p.read != 7 {
 		t.Fatalf("read: %#v, %v", got, err)
 	}

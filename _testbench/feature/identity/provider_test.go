@@ -9,6 +9,7 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -82,7 +83,7 @@ func TestAlternativeProviderTenantMembershipAndRealmIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ctx := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: id, Connection: tenant.Connection})
+		ctx := contracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(id)), tenant.Connection)
 		if _, _, err := accounts.ProvisionOwner(ctx, corecontracts.TenantOwnerInput{Name: "Synthetic owner", Email: fmt.Sprintf("owner-%d@example.test", id), Password: "test-only-password"}); err != nil {
 			t.Fatal(err)
 		}

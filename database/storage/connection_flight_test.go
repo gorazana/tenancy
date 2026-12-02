@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/goravel/framework/contracts/database/orm"
-
-	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
 
@@ -237,7 +237,7 @@ func TestSlowBuildDoesNotBlockCachedLookups(t *testing.T) {
 			done <- err
 			return
 		}
-		scope := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 1, Connection: "shared"})
+		scope := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(1)), "shared")
 		if _, err := f.manager.TenantDatabase(scope); err != nil {
 			done <- err
 			return
@@ -469,8 +469,11 @@ func TestResolverErrorIsUnavailableAndNotCached(t *testing.T) {
 	f.resolver.err = errors.New("landlord down")
 	name := domain.DatabaseConnection("00000000-0000-4000-8000-000000000002")
 	_, err := f.manager.connection(name)
-	if !coredatabase.IsUnavailable(err) || !strings.Contains(err.Error(), "landlord down") {
+	if !coredatabase.IsUnavailable(err) || !errors.Is(err, f.resolver.err) {
 		t.Fatalf("resolver failure = %v, want an unavailable error", err)
+	}
+	if strings.Contains(err.Error(), "landlord down") {
+		t.Fatalf("resolver failure exposes its private cause: %v", err)
 	}
 	if _, err := f.manager.connection(name); !coredatabase.IsUnavailable(err) {
 		t.Fatalf("second failure = %v", err)

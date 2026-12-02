@@ -5,6 +5,7 @@ import (
 	"time"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -34,12 +35,13 @@ func (s *URLs) URL(ctx context.Context, path string) (string, error) {
 	if !domain.ValidTenantPath(path) {
 		return "", domain.ErrInvalid
 	}
-	scope, ok := corecontracts.TenantScopeFrom(ctx)
-	if !ok || s == nil || s.tenants == nil || !s.origin.Valid() {
+	scope := kernelscope.From(ctx)
+	store, selected := contracts.Store(ctx)
+	if scope.Tenant == 0 || !selected || s == nil || s.tenants == nil || !s.origin.Valid() {
 		return "", corecontracts.ErrTenantUnavailable
 	}
-	details, err := s.tenants.TenantDetails(ctx, scope.TenantID)
-	if err != nil || details.Tenant.ID != scope.TenantID || details.Tenant.Connection != scope.Connection || details.Tenant.CheckAccessAt(time.Now().UTC()) != nil {
+	details, err := s.tenants.TenantDetails(ctx, uint(scope.Tenant))
+	if err != nil || details.Tenant.ID != uint(scope.Tenant) || details.Tenant.Connection != store || details.Tenant.CheckAccessAt(time.Now().UTC()) != nil {
 		return "", corecontracts.ErrTenantUnavailable
 	}
 	host, ok := domain.CanonicalHost(details.Domains)

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -49,7 +50,7 @@ func (a *Permissions) locked(ctx context.Context, tenant *domain.Tenant, grantOw
 	if tenant.Status == domain.StatusMoving || tenant.PendingConnection != "" {
 		return 0, domain.ErrBusy
 	}
-	scoped := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant.ID, Connection: tenant.Connection})
+	scoped := contracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant.ID)), tenant.Connection)
 	return a.installer.InstallRegistered(scoped, grantOwner)
 }
 

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"time"
+
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
-	"time"
 )
 
 type RestoreStorage interface {
@@ -43,7 +45,7 @@ func (s Restores) Schemas(context.Context) ([]corecontracts.TenantTableDefinitio
 	return s.Storage.SnapshotSchemas(), nil
 }
 func (s Restores) WithTarget(ctx context.Context, request corecontracts.TenantRestoreRequest, consume func(context.Context, corecontracts.TenantRestoreSession) error) error {
-	if _, scoped := corecontracts.TenantScopeFrom(ctx); scoped {
+	if kernelscope.From(ctx).Tenant != 0 {
 		return domain.ErrForbidden
 	}
 	if !restoreOperation.MatchString(request.OperationID) || request.ActorID == 0 || consume == nil {
@@ -114,14 +116,14 @@ func (s Restores) WithTarget(ctx context.Context, request corecontracts.TenantRe
 			return err
 		}
 	}
-	scoped := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: id, Connection: tenant.Connection})
+	scoped := contracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(id)), tenant.Connection)
 	if err = consume(scoped, &restoreSession{owner: s, tenant: tenant, request: request}); err != nil {
 		return err
 	}
 	return s.Claims.ReleaseRestoreClaim(ctx, id, request.OperationID)
 }
 func (s Restores) Disposable(ctx context.Context, tenant uint, operation string, consume func(context.Context, corecontracts.TenantRestoreSession) error) error {
-	if _, scoped := corecontracts.TenantScopeFrom(ctx); scoped {
+	if kernelscope.From(ctx).Tenant != 0 {
 		return domain.ErrForbidden
 	}
 	if !restoreOperation.MatchString(operation) || tenant == 0 {

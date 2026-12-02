@@ -13,9 +13,10 @@ import (
 
 	"github.com/goravel/framework/contracts/database"
 	"github.com/goravel/framework/contracts/database/schema"
-	_ "github.com/jackc/pgx/v5/stdlib"
-
 	corecontracts "github.com/gorazana/core/contracts"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // postgresRetiredFixture uses one schema per store on a disposable cluster
@@ -222,7 +223,7 @@ func TestPostgreSQLSnapshotAndRestoreCarryRetiredTables(t *testing.T) {
 	}
 	t.Run("into the store that holds the tables", func(t *testing.T) {
 		run(t, shared, "INSERT INTO "+shared.table("old_lists")+" (tenant_id,id,title) VALUES (3,5,'replaced')")
-		target := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 3, Connection: "shared"})
+		target := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(3)), "shared")
 		if err := manager.ImportSnapshot(target, 1, source, corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: "same-store"}); err != nil {
 			t.Fatal(err)
 		}
@@ -240,7 +241,7 @@ func TestPostgreSQLSnapshotAndRestoreCarryRetiredTables(t *testing.T) {
 		}
 	})
 	t.Run("into a store that lacks the tables", func(t *testing.T) {
-		target := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 4, Connection: "fresh"})
+		target := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(4)), "fresh")
 		marker := corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: "new-store"}
 		source.fail = true
 		if err := manager.ImportSnapshot(target, 1, source, marker); err == nil {
@@ -301,7 +302,7 @@ func TestPostgreSQLRetainedCopyTypesDoNotDependOnTheFirstOrganisation(t *testing
 		return corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: id}
 	}
 	scope := func(tenant uint) context.Context {
-		return corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant, Connection: "fresh"})
+		return tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant)), "fresh")
 	}
 	if err := manager.ImportSnapshot(scope(7), 7, empty, marker("nulls-first")); err != nil {
 		t.Fatal(err)
@@ -331,7 +332,7 @@ func TestPostgreSQLRetainedCopyTypesDoNotDependOnTheFirstOrganisation(t *testing
 	for i := range bare.tables {
 		bare.tables[i].Engine, bare.tables[i].ColumnTypes = "", nil
 	}
-	isolated := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 7, Connection: "isolated"})
+	isolated := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(7)), "isolated")
 	if err := manager.ImportSnapshot(isolated, 7, bare, marker("fallback")); err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +441,7 @@ func TestPostgreSQLRestoreRefusesALossyColumnType(t *testing.T) {
 			"CREATE TABLE "+fresh.table("old_items")+" (tenant_id BIGINT NOT NULL,id BIGINT NOT NULL,list_id BIGINT NOT NULL,body TEXT,PRIMARY KEY(tenant_id,id))")
 	}
 	source := archive(t, manager, 1, "shared")
-	target := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 1, Connection: "fresh"})
+	target := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(1)), "fresh")
 	attempt := 0
 	restore := func() error {
 		attempt++
@@ -495,7 +496,7 @@ func TestPostgreSQLRestoreIsVerifiedWhenTypesCannotBeCompared(t *testing.T) {
 			"CREATE TABLE "+fresh.table("old_lists")+" (tenant_id BIGINT NOT NULL,id BIGINT NOT NULL,title "+title+",amount NUMERIC(10,0),active BOOLEAN NOT NULL DEFAULT true,made_at TIMESTAMP(0),payload JSONB,digest BYTEA,PRIMARY KEY(tenant_id,id))",
 			"CREATE TABLE "+fresh.table("old_items")+" (tenant_id BIGINT NOT NULL,id BIGINT NOT NULL,list_id BIGINT NOT NULL,body TEXT,PRIMARY KEY(tenant_id,id))")
 	}
-	target := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 1, Connection: "fresh"})
+	target := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(1)), "fresh")
 	attempt := 0
 	restore := func(source restoreRows) error {
 		attempt++
@@ -541,7 +542,7 @@ func TestPostgreSQLRestoreIsVerifiedWhenTypesCannotBeCompared(t *testing.T) {
 	retire(t, kept,
 		"CREATE TABLE "+kept.table("old_lists")+" (tenant_id BIGINT NOT NULL,id BIGINT NOT NULL,title "+quote(kept.config.Schema)+`."Label"`+",amount NUMERIC(12,2),active BOOLEAN NOT NULL DEFAULT true,made_at TIMESTAMPTZ,payload JSONB,digest BYTEA,PRIMARY KEY(tenant_id,id))",
 		"CREATE TABLE "+kept.table("old_items")+" (tenant_id BIGINT NOT NULL,id BIGINT NOT NULL,list_id BIGINT NOT NULL,body TEXT,PRIMARY KEY(tenant_id,id))")
-	into := corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 1, Connection: "isolated"})
+	into := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(1)), "isolated")
 	if err := manager.ImportSnapshot(into, 1, bare, corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: "kept-bare"}); err != nil {
 		t.Fatalf("a value-preserving restore was refused: %v", err)
 	}
