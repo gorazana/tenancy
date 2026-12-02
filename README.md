@@ -1348,7 +1348,7 @@ without checking out or installing Defender:
 ```bash
 export APP_ENV=testing FAKEAUTH_TEST_ONLY=1
 ./gorazana testbench init --core ./core --dir .testbench/fakeauth
-./gorazana testbench add --dir .testbench/fakeauth ./core/testdata/fakeauth ./tenancy
+./gorazana testbench add --dir .testbench/fakeauth ./core/testing/fixtures/fakeauth ./tenancy
 ./gorazana testbench test --dir .testbench/fakeauth ./tenancy
 ```
 
