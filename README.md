@@ -2,8 +2,14 @@
 
 Standalone Go package `github.com/gorazana/tenancy`, extracted from
 `elcomware/enterprise-starter` main at `d1e7d9d1d755615f44a76e916f890f6414802610`.
-The module key remains `tenancy`; the package version is `0.3.0`.
-The Go module pins Core `v0.5.0` and supports the 0.5 and 0.6 runtime lines. Use a v0.6-compatible Gorazana CLI to read the package manifest.
+The module key remains `tenancy`; the package version is `0.4.0`.
+This release targets the Core 0.7 runtime line (`core: ^0.7`). Application
+installation requires a Gorazana CLI compatible with that runtime line.
+
+The coordinated Core `v0.7.0` and Tenancy `v0.4.0` release is being prepared.
+For release verification, `go.mod` currently pins the public Core candidate
+`v0.6.3-0.20261202081911-c8146c6dbc63` without a local replacement. Use the
+coordinated release candidates for integration until the stable tags are available.
 
 The following guide describes the module inside a consuming application.
 Run application commands such as `go run . artisan ...` from that application's
