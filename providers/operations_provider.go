@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	coretenancy "github.com/gorazana/core/contracts/tenancy"
 	coredatabase "github.com/gorazana/core/database"
 	tenancyconfig "github.com/gorazana/tenancy/config"
 	"github.com/gorazana/tenancy/contracts"
@@ -23,7 +24,7 @@ type TenancyOperationsProvider struct{}
 
 func (*TenancyOperationsProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
-		Bindings:     []string{corecontracts.TenantRestoresBinding, corecontracts.TenantSnapshotsBinding, corecontracts.TenantModulePurgesBinding, corecontracts.TenantOperationsBinding, corecontracts.TenantLicensingBinding, corecontracts.TenantURLsBinding, corecontracts.PlatformSiteTenantsBinding},
+		Bindings:     []string{corecontracts.TenantRestoresBinding, corecontracts.TenantSnapshotsBinding, coretenancy.StorePurgesBinding, corecontracts.TenantOperationsBinding, corecontracts.TenantLicensingBinding, corecontracts.TenantURLsBinding, corecontracts.PlatformSiteTenantsBinding},
 		Dependencies: []string{ResolveBinding, contracts.RepositoryBinding, AdministrationBinding, binding.Config},
 	}
 }
@@ -44,7 +45,7 @@ func (*TenancyOperationsProvider) Register(app foundation.Application) {
 		return usecases.Snapshots{Tenants: repo, Locks: locks, Storage: manager}, nil
 	})
 	// module:purge removes a module's organisation data through this port.
-	app.Singleton(corecontracts.TenantModulePurgesBinding, func(app foundation.Application) (any, error) {
+	app.Singleton(coretenancy.StorePurgesBinding, func(app foundation.Application) (any, error) {
 		repo, manager, locks, err := dependencies(app)
 		if err != nil {
 			return nil, err

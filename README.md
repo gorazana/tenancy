@@ -459,8 +459,10 @@ before re-adding the module there.
 
 ### Module purge
 
-Tenancy binds `core/contracts.TenantModulePurges`
-(`tenancy.module_purges`), the organisation side of `module:purge`. Only
+Tenancy binds `core/contracts/tenancy.StorePurges` as `tenancy.purges`,
+the scoped-store side of `module:purge`. Its `StorePurge` request names the
+module, scoped tables and migration signatures. The caller receives the
+trusted `scope.TenantID` in each cleanup callback. Only
 tables the storage manager knows as tenant data can be named: a registered
 table (an installed module) or a retired one. A landlord or framework
 table in the same database as the shared store cannot be reached.
@@ -473,6 +475,12 @@ table in the same database as the shared store cannot be reached.
 - An organisation with a database move or a restore in flight is reported
   as blocked and left untouched, as is its store. Finish the move with
   `tenant:transfer` and run the purge again.
+- A runtime failure is reported separately in `PurgedTenant.Failed`; it
+  keeps that organisation's rows and protects its stores, including empty
+  ones. Other organisations continue and a later run can finish. Classified
+  errors keep their identity and code. Other tenant/store errors receive
+  `tenancy.purge.tenant_failed` or `tenancy.purge.store_failed`; their private
+  causes remain reachable through `errors.Is` and `errors.As`.
 - The stores are the shared store, each purged organisation's current
   store, every database recorded in `tenant_databases`, and every other
   static profile on the shared store's engine that holds one of the
@@ -482,10 +490,12 @@ table in the same database as the shared store cannot be reached.
   accepted move destination, so it can hold tables organisations left
   behind. One that cannot be opened is reported
   as uninspected and keeps the purge incomplete unless the caller names it
-  in `AcceptUninspected`. The engine is read from the profile's
-  `diagnostic_driver`.
-- Afterwards each of those stores is checked under its migration lock: when
-  none of the module's tables holds a row of any organisation, they are
+  in `StorePurge.AcceptUninspected`. Every uninspected name requires its
+  own acknowledgement; an empty list acknowledges nothing. A store that
+  opened and then failed is reported in `PurgedStore.Failed` and cannot be
+  acknowledged. The engine is read from the profile's `diagnostic_driver`.
+- Afterwards each unprotected store is checked under its migration lock:
+  when none of the module's tables holds a row of any organisation, they are
   dropped together with their `tenant_migrations` rows and data-only copy
   records. Otherwise nothing is dropped there, so a shared table goes only
   after its last organisation.
