@@ -16,6 +16,7 @@ import (
 
 	"github.com/goravel/framework/contracts/config"
 	"github.com/goravel/framework/contracts/database"
+	"github.com/goravel/framework/contracts/database/driver"
 	"github.com/goravel/framework/contracts/database/orm"
 	"github.com/goravel/framework/contracts/database/schema"
 	corecontracts "github.com/gorazana/core/contracts"
@@ -381,6 +382,7 @@ func (m *Manager) build(name string) (connection, error) {
 	// query owns the actual driver; naming configuration belongs to the
 	// named connection, rather than whichever ORM instance was cached first.
 	cfg.Driver = query.Driver()
+	cfg.Connection = name
 	cfg.Prefix = coredatabase.ConnectionString(m.config, name, "prefix")
 	cfg.Schema = coredatabase.ConnectionString(m.config, name, "schema")
 	if cfg.Driver != "SQLite" && cfg.Driver != "PostgreSQL" {
@@ -430,6 +432,8 @@ func (m *Manager) connectionSchema(name string) schema.Schema {
 // tenant migration on one schema (a disposable backup-verification store, or
 // the shared store while one exists) would otherwise see another schema's
 // table and skip creating its own.
+// Metadata reads use the same selected schema explicitly; the framework's
+// PostgreSQL grammar accepts schema.table and adds the connection prefix once.
 //
 // Orm reports this connection's own configuration. Goravel v1.18's cached
 // named connection returns the parent's dbConfig (see build), so a migration
@@ -442,10 +446,22 @@ type schemaScoped struct {
 }
 
 func (s schemaScoped) HasTable(table string) bool {
+	return s.Schema.HasTable(s.qualifiedTable(table))
+}
+
+func (s schemaScoped) GetColumns(table string) ([]driver.Column, error) {
+	return s.Schema.GetColumns(s.qualifiedTable(table))
+}
+
+func (s schemaScoped) GetIndexes(table string) ([]driver.Index, error) {
+	return s.Schema.GetIndexes(s.qualifiedTable(table))
+}
+
+func (s schemaScoped) qualifiedTable(table string) string {
 	if s.config.Driver == "PostgreSQL" && s.config.Schema != "" && !strings.Contains(table, ".") {
 		table = s.config.Schema + "." + table
 	}
-	return s.Schema.HasTable(table)
+	return table
 }
 
 func (s schemaScoped) Orm() orm.Orm { return configuredOrm{Orm: s.Schema.Orm(), config: s.config} }

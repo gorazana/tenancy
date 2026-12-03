@@ -462,7 +462,7 @@ func TestNamedConnectionDoesNotTrustCachedParentConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selected.config.Driver != "PostgreSQL" || selected.config.Schema != "tenant" || selected.config.Prefix != "member_" || selected.pool != isolated.pool {
+	if selected.config.Connection != "isolated" || selected.config.Driver != "PostgreSQL" || selected.config.Schema != "tenant" || selected.config.Prefix != "member_" || selected.pool != isolated.pool {
 		t.Fatalf("named connection borrowed parent configuration: %+v", selected.config)
 	}
 }
