@@ -18,7 +18,6 @@ import (
 	"github.com/gorazana/core/http/pipeline"
 	"github.com/gorazana/core/i18n"
 	"github.com/gorazana/core/module"
-	"github.com/gorazana/core/observe"
 	tenancyconfig "github.com/gorazana/tenancy/config"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/database/repositories"
@@ -44,6 +43,11 @@ type TenancyProvider struct {
 	Catalogue fs.FS
 }
 
+var _ module.SensitiveContext = (*TenancyProvider)(nil)
+
+// SensitiveContextKeys declares private keys before provider logging can begin.
+func (*TenancyProvider) SensitiveContextKeys() []any { return middleware.LogContextKeys() }
+
 func (*TenancyProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
 		Bindings:     []string{AdministrationBinding, LandlordControllerBinding, SelfProfileControllerBinding, corecontracts.TenantDatabaseProviderBinding, ManagerBinding, contracts.RepositoryBinding, contracts.StorageBinding, contracts.LocksBinding, ManageBinding, TransferBinding, ResolveBinding, DatabasesBinding, PermissionsBinding, ControllerBinding, corecontracts.WorkspaceTenantsBinding, corecontracts.TenantDirectoryBinding, corecontracts.TenantIdentitiesBinding},
@@ -60,7 +64,6 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 	security.Declarations.Add(registrar, p.Permissions...)
 	pipeline.Middleware.Add(registrar, pipeline.Stage{When: pipeline.BeforeSession, Handler: middleware.DomainsFor(func() (string, uint) { return tenancyconfig.OrganisationMode(), tenancyconfig.DefaultOrganisation() })})
 	pipeline.BodyLimits.Add(registrar, pipeline.BodyLimit{Route: "POST /admin/tenants/*/logo", Bytes: 3 << 20}, pipeline.BodyLimit{Route: "POST /settings/logo", Bytes: 3 << 20})
-	observe.SensitiveKeys.Add(registrar, middleware.LogContextKeys()...)
 
 	registerHelp(app)
 	for _, operation := range apiOperations() {
