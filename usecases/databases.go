@@ -214,26 +214,29 @@ func (d *Databases) Placement(ctx context.Context, tenantID uint) (current, pend
 // recorded move is resumed, and a tenant that has already left `from` is
 // not moved again.
 func (d *Databases) MoveOnce(ctx context.Context, tenantID uint, choice, from string) (string, error) {
-	current, pending, err := d.Placement(ctx, tenantID)
+	tenant, err := d.tenants.Get(ctx, tenantID)
 	if err != nil {
 		return "", err
 	}
-	if pending != "" {
-		return pending, d.Resume(ctx, tenantID, pending)
+	if tenant.CleanupConnection != "" {
+		return tenant.Connection, d.Resume(ctx, tenantID, tenant.Connection)
 	}
-	if current != from {
-		return current, nil
+	if tenant.PendingConnection != "" {
+		return tenant.PendingConnection, d.Resume(ctx, tenantID, tenant.PendingConnection)
+	}
+	if tenant.Connection != from {
+		return tenant.Connection, nil
 	}
 	return d.Move(ctx, tenantID, choice)
 }
 
 // ResumeOnce resumes a move to target unless the tenant is already there.
 func (d *Databases) ResumeOnce(ctx context.Context, tenantID uint, target string) error {
-	current, pending, err := d.Placement(ctx, tenantID)
+	tenant, err := d.tenants.Get(ctx, tenantID)
 	if err != nil {
 		return err
 	}
-	if current == target && pending == "" {
+	if tenant.Connection == target && tenant.PendingConnection == "" && tenant.CleanupConnection == "" {
 		return nil
 	}
 	return d.Resume(ctx, tenantID, target)
