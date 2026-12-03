@@ -1,14 +1,16 @@
 package providers
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/goravel/framework/contracts/foundation"
 	framework "github.com/goravel/framework/foundation"
 	corecontracts "github.com/gorazana/core/contracts"
-	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/testing/fakes"
 )
 
@@ -46,15 +48,19 @@ func optionalBootError(t *testing.T, boot func()) (err error) {
 	return nil
 }
 
-func TestOptionalProvidersBootWithoutRegistries(t *testing.T) {
+func TestIntegrationProvidersRequireIncludedRegistry(t *testing.T) {
 	for _, provider := range optionalProviders() {
 		t.Run(provider.name, func(t *testing.T) {
-			// No administration/checker services are registered either: absence
-			// of the integration must short-circuit before resolving them.
+			// Registry.Providers omits the whole integration when its optional
+			// capability has no provider. Once included, a missing actual
+			// binding must fail before resolving any downstream dependency.
 			app := fakes.App(t)
-			if err := optionalBootError(t, func() { provider.provider.Boot(app) }); err != nil {
-				t.Fatalf("absent optional integration prevented boot: %v", err)
+			err := optionalBootError(t, func() { provider.provider.Boot(app) })
+			var missing *framework.BindingNotFoundError
+			if !errors.As(err, &missing) || missing.Key != provider.binding {
+				t.Fatalf("included provider ignored its missing registry: %v", err)
 			}
+			assertIntegrationBootError(t, err, provider.binding)
 		})
 	}
 }
@@ -62,26 +68,43 @@ func TestOptionalProvidersBootWithoutRegistries(t *testing.T) {
 func TestOptionalProvidersKeepBrokenRegistriesFatal(t *testing.T) {
 	for _, provider := range optionalProviders() {
 		failed := errors.New("optional registry initialization failed")
+		private := errors.New("synthetic private integration credential")
 		nested := framework.NewBindingNotFoundError("integration.storage")
 		for _, tc := range []struct {
-			name  string
-			value any
-			err   error
+			name   string
+			value  any
+			err    error
+			panics bool
 		}{
-			{"initialization", nil, failed},
-			{"nested absence", nil, fmt.Errorf("initialize registry: %w", nested)},
-			{"wrong type", "invalid registry", nil},
-			{"nil", nil, nil},
-			{"typed nil", provider.typedNil, nil},
+			{"initialization", nil, failed, false},
+			{"nested absence", nil, fmt.Errorf("initialize registry: %w", nested), false},
+			{"wrong type", "invalid registry", nil, false},
+			{"nil", nil, nil, false},
+			{"typed nil", provider.typedNil, nil, false},
+			{"private initialization", nil, private, false},
+			{"factory panic", nil, private, true},
+			{"factory panic value", "synthetic private integration credential", nil, true},
 		} {
 			t.Run(provider.name+"/"+tc.name, func(t *testing.T) {
 				app := fakes.App(t)
-				app.Bind(provider.binding, func(foundation.Application) (any, error) { return tc.value, tc.err })
+				app.Bind(provider.binding, func(foundation.Application) (any, error) {
+					if tc.panics {
+						if tc.err != nil {
+							panic(tc.err)
+						}
+						panic(tc.value)
+					}
+					return tc.value, tc.err
+				})
 				err := optionalBootError(t, func() { provider.provider.Boot(app) })
+				assertIntegrationBootError(t, err, provider.binding)
 				if tc.err != nil {
 					if !errors.Is(err, tc.err) {
 						t.Fatalf("broken optional registry was ignored or its cause lost: %v", err)
 					}
+					return
+				}
+				if tc.panics {
 					return
 				}
 				var mismatch *BindingTypeError
@@ -93,18 +116,17 @@ func TestOptionalProvidersKeepBrokenRegistriesFatal(t *testing.T) {
 	}
 }
 
-func TestOptionalProvidersFinalizeWithoutIntegrationBindings(t *testing.T) {
-	for _, provider := range optionalProviders() {
-		t.Run(provider.name, func(t *testing.T) {
-			app := fakes.App(t)
-			app.Instance(AdministrationBinding, struct{}{})
-			app.Instance(corecontracts.PermissionCheckerBinding, struct{}{})
-			metadata := []byte(`{"schema":2,"key":"fixture","package":"example.test/fixture","version":"1.0.0","core":"^0.8.0","title":"Fixture","summary":"Optional integration fixture"}`)
-			registry := module.NewRegistry(module.New(metadata, provider.provider))
-			module.Bind(app, registry)
-			if err := registry.Finalize(); err != nil {
-				t.Fatalf("optional integration became a required runtime binding: %v", err)
-			}
-		})
+func assertIntegrationBootError(t *testing.T, err error, binding string) {
+	t.Helper()
+	var typed *errs.Error
+	if !errors.As(err, &typed) || typed.Kind != errs.Unavailable || typed.Code != "tenancy.integration.unavailable" || typed.Params["binding"] != binding {
+		t.Fatalf("included integration did not fail with safe typed metadata: %T", err)
+	}
+	encoded, marshalErr := json.Marshal(typed)
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+	if strings.Contains(err.Error(), "credential") || strings.Contains(string(encoded), "credential") {
+		t.Fatal("integration failure exposed private details")
 	}
 }

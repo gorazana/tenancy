@@ -11,6 +11,13 @@ The source checkpoint keeps the existing `go.mod` dependency pin until the
 coherent Core candidate is available. Release verification must use that candidate
 and complete the coordinated generated-application gates before stable tags.
 
+`TenancyReadSourcesProvider` and `TenancyDocumentVocabularyProvider` declare
+their optional registry requirements through `module.Integration.Integrates`.
+`Registry.Providers` omits the whole provider when its registry capability has
+no selected provider. Once selected, a missing or broken registry refuses boot
+with `tenancy.integration.unavailable`; the original error remains available
+through `errors.Is` and `errors.As`, without appearing in public error text.
+
 The following guide describes the module inside a consuming application.
 Run application commands such as `go run . artisan ...` from that application's
 root (for development, `testbench/app`), rather than from this package.

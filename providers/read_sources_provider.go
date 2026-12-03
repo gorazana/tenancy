@@ -1,12 +1,11 @@
 package providers
 
 import (
-	"errors"
-
 	"github.com/goravel/framework/contracts/binding"
 	"github.com/goravel/framework/contracts/foundation"
-	framework "github.com/goravel/framework/foundation"
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/errs"
+	"github.com/gorazana/core/module"
 	"github.com/gorazana/tenancy/readsources"
 	"github.com/gorazana/tenancy/usecases"
 )
@@ -14,49 +13,74 @@ import (
 // TenancyReadSourcesProvider installs only a current-scope read source.
 type TenancyReadSourcesProvider struct{}
 
+var _ module.Integration = (*TenancyReadSourcesProvider)(nil)
+
+func (*TenancyReadSourcesProvider) Integrates() []string {
+	return []string{corecontracts.ReadSourceRegistryBinding}
+}
+
 func (*TenancyReadSourcesProvider) Relationship() binding.Relationship {
-	return binding.Relationship{Dependencies: []string{AdministrationBinding, corecontracts.PermissionCheckerBinding}}
+	return binding.Relationship{Dependencies: []string{corecontracts.ReadSourceRegistryBinding, AdministrationBinding, corecontracts.PermissionCheckerBinding}}
 }
 func (*TenancyReadSourcesProvider) Register(foundation.Application) {}
 func (*TenancyReadSourcesProvider) Boot(app foundation.Application) {
-	registry, err := makeService[corecontracts.ReadSourceRegistry](app, corecontracts.ReadSourceRegistryBinding)
-	if err != nil {
-		var missing *framework.BindingNotFoundError
-		if errors.As(err, &missing) && missing.Key == corecontracts.ReadSourceRegistryBinding {
-			return
+	mustBootIntegration(corecontracts.ReadSourceRegistryBinding, func() error {
+		registry, err := makeService[corecontracts.ReadSourceRegistry](app, corecontracts.ReadSourceRegistryBinding)
+		if err != nil {
+			return err
 		}
-		panic(err)
-	}
-	admin, err := makeService[*usecases.Administration](app, AdministrationBinding)
-	if err != nil {
-		panic(err)
-	}
-	checker, err := makeService[corecontracts.PermissionChecker](app, corecontracts.PermissionCheckerBinding)
-	if err != nil {
-		panic(err)
-	}
-	if err := registry.RegisterSource(&readsources.CurrentProfile{Admin: admin, Permissions: checker}); err != nil {
-		panic(err)
-	}
+		admin, err := makeService[*usecases.Administration](app, AdministrationBinding)
+		if err != nil {
+			return err
+		}
+		checker, err := makeService[corecontracts.PermissionChecker](app, corecontracts.PermissionCheckerBinding)
+		if err != nil {
+			return err
+		}
+		return registry.RegisterSource(&readsources.CurrentProfile{Admin: admin, Permissions: checker})
+	})
 }
 
 // TenancyDocumentVocabularyProvider is separate from neutral source discovery.
 type TenancyDocumentVocabularyProvider struct{}
 
+var _ module.Integration = (*TenancyDocumentVocabularyProvider)(nil)
+
+func (*TenancyDocumentVocabularyProvider) Integrates() []string {
+	return []string{corecontracts.DocumentRegistryBinding}
+}
+
 func (*TenancyDocumentVocabularyProvider) Relationship() binding.Relationship {
-	return binding.Relationship{}
+	return binding.Relationship{Dependencies: []string{corecontracts.DocumentRegistryBinding}}
 }
 func (*TenancyDocumentVocabularyProvider) Register(foundation.Application) {}
 func (*TenancyDocumentVocabularyProvider) Boot(app foundation.Application) {
-	registry, err := makeService[corecontracts.DocumentRegistry](app, corecontracts.DocumentRegistryBinding)
-	if err != nil {
-		var missing *framework.BindingNotFoundError
-		if errors.As(err, &missing) && missing.Key == corecontracts.DocumentRegistryBinding {
-			return
+	mustBootIntegration(corecontracts.DocumentRegistryBinding, func() error {
+		registry, err := makeService[corecontracts.DocumentRegistry](app, corecontracts.DocumentRegistryBinding)
+		if err != nil {
+			return err
 		}
-		panic(err)
-	}
-	if err := registry.RegisterTemplatePack(readsources.DocumentPack()); err != nil {
+		return registry.RegisterTemplatePack(readsources.DocumentPack())
+	})
+}
+
+// mustBootIntegration runs only from a provider selected by Registry.Providers.
+// Missing or broken selected services refuse boot without exposing private text.
+func mustBootIntegration(key string, boot func() error) {
+	defer func() {
+		if failure := recover(); failure != nil {
+			cause, _ := failure.(error)
+			const code = "tenancy.integration.unavailable"
+			typed := errs.New(errs.Unavailable, code, code)
+			if cause != nil {
+				typed = errs.Wrap(cause, errs.Unavailable, code)
+				typed.Message = code
+			}
+			typed.Params = map[string]string{"binding": key}
+			panic(typed)
+		}
+	}()
+	if err := boot(); err != nil {
 		panic(err)
 	}
 }
