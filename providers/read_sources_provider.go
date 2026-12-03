@@ -1,8 +1,11 @@
 package providers
 
 import (
+	"errors"
+
 	"github.com/goravel/framework/contracts/binding"
 	"github.com/goravel/framework/contracts/foundation"
+	framework "github.com/goravel/framework/foundation"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/tenancy/readsources"
 	"github.com/gorazana/tenancy/usecases"
@@ -12,15 +15,16 @@ import (
 type TenancyReadSourcesProvider struct{}
 
 func (*TenancyReadSourcesProvider) Relationship() binding.Relationship {
-	return binding.Relationship{Dependencies: []string{AdministrationBinding, corecontracts.PermissionCheckerBinding, corecontracts.ReadSourceRegistryBinding}}
+	return binding.Relationship{Dependencies: []string{AdministrationBinding, corecontracts.PermissionCheckerBinding}}
 }
 func (*TenancyReadSourcesProvider) Register(foundation.Application) {}
-func (*TenancyReadSourcesProvider) EnabledWithBindings() []string {
-	return []string{corecontracts.ReadSourceRegistryBinding}
-}
 func (*TenancyReadSourcesProvider) Boot(app foundation.Application) {
 	registry, err := makeService[corecontracts.ReadSourceRegistry](app, corecontracts.ReadSourceRegistryBinding)
 	if err != nil {
+		var missing *framework.BindingNotFoundError
+		if errors.As(err, &missing) && missing.Key == corecontracts.ReadSourceRegistryBinding {
+			return
+		}
 		panic(err)
 	}
 	admin, err := makeService[*usecases.Administration](app, AdministrationBinding)
@@ -40,15 +44,16 @@ func (*TenancyReadSourcesProvider) Boot(app foundation.Application) {
 type TenancyDocumentVocabularyProvider struct{}
 
 func (*TenancyDocumentVocabularyProvider) Relationship() binding.Relationship {
-	return binding.Relationship{Dependencies: []string{corecontracts.DocumentRegistryBinding}}
+	return binding.Relationship{}
 }
 func (*TenancyDocumentVocabularyProvider) Register(foundation.Application) {}
-func (*TenancyDocumentVocabularyProvider) EnabledWithBindings() []string {
-	return []string{corecontracts.DocumentRegistryBinding}
-}
 func (*TenancyDocumentVocabularyProvider) Boot(app foundation.Application) {
 	registry, err := makeService[corecontracts.DocumentRegistry](app, corecontracts.DocumentRegistryBinding)
 	if err != nil {
+		var missing *framework.BindingNotFoundError
+		if errors.As(err, &missing) && missing.Key == corecontracts.DocumentRegistryBinding {
+			return
+		}
 		panic(err)
 	}
 	if err := registry.RegisterTemplatePack(readsources.DocumentPack()); err != nil {
