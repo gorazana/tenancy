@@ -1,6 +1,7 @@
 package tenancymodule
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -10,20 +11,41 @@ import (
 	"github.com/goravel/postgres"
 	"github.com/goravel/sqlite"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/module"
 	tenancyconfig "github.com/gorazana/tenancy/config"
 	"github.com/gorazana/tenancy/database/storage"
 	"github.com/gorazana/tenancy/domain"
 )
 
-// retainedTableInspector is a diagnostic composition, not a runtime binding.
-// Register only declares configuration and placement-server profiles in memory.
-// Neither normal provider boot nor a runtime driver factory is invoked here.
-func retainedTableInspector() (corecontracts.RetainedTableInspector, error) {
-	tenancyconfig.Register()
-	cfg := facades.Config()
+// retainedTableInspector constructs a passive diagnostic, independent of boot.
+// Runtime configuration is read only when a nonempty inspection is requested.
+func retainedTableInspector() (module.StoreInspector, error) {
+	return retainedInspector{}, nil
+}
+
+type retainedInspector struct{}
+
+func (retainedInspector) InspectTables(ctx context.Context, request module.TableRequest) ([]module.TableObservation, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(request.Installation)+len(request.Scoped)+len(request.ScopedMigrations) == 0 {
+		return nil, nil
+	}
+	inspector, err := configuredRetainedInspector()
+	if err != nil {
+		return nil, err
+	}
+	return inspector.InspectTables(ctx, request)
+}
+
+// Configuration declares connection metadata in memory. No provider boot,
+// runtime driver factory, store creation or data/schema write takes place.
+func configuredRetainedInspector() (module.StoreInspector, error) {
+	cfg := facades.ConfigFor("tenancy")
+	tenancyconfig.Register(cfg)
 	options := storage.RetainedTableOptions{
 		Landlord: cfg.GetString("database.default"), Shared: cfg.GetString("tenancy.shared_connection"),
 		Connections:      map[string]database.Config{},

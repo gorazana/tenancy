@@ -8,12 +8,12 @@ import (
 )
 
 // Api registers landlord management and domain-scoped tenant JSON endpoints.
-func Api() {
+func Api(router route.Router) {
 	controller, err := facades.Resolve[*controllers.Controller]("tenancy.controller")
 	if err != nil {
 		panic(err)
 	}
-	facades.Route().Middleware(middleware.Secure(), middleware.SingleManagement()).Group(func(router route.Router) {
+	router.Middleware(middleware.Secure(), middleware.SingleManagement()).Group(func(router route.Router) {
 		router.Get("/api/admin/tenants", controller.List)
 		router.Post("/api/admin/tenants", controller.Create)
 		router.Get("/api/admin/tenants/{id}", controller.Show)
@@ -23,11 +23,11 @@ func Api() {
 		router.Post("/api/admin/tenants/{id}/transfer", controller.Transfer)
 		router.Post("/api/admin/tenants/{id}/migrate", controller.Migrate)
 	})
-	facades.Route().Middleware(middleware.Secure(), middleware.SingleManagement()).Group(func(router route.Router) {
+	router.Middleware(middleware.Secure(), middleware.SingleManagement()).Group(func(router route.Router) {
 		router.Get("/api/admin/tenants/assigned", controller.Memberships)
 		router.Post("/api/admin/tenants/selection", controller.Select)
 	})
-	facades.Route().Middleware(middleware.Secure()).Group(func(router route.Router) {
+	router.Middleware(middleware.Secure()).Group(func(router route.Router) {
 		router.Middleware(middleware.Scope()).Group(func(scoped route.Router) {
 			scoped.Get("/api/workspace", controller.Current)
 		})

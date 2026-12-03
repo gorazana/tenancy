@@ -2,12 +2,12 @@ package seeders
 
 import (
 	"github.com/goravel/framework/contracts/database/seeder"
-	"github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/facades"
 )
 
 type DatabaseSeeder struct {
-	Permissions []contracts.PermissionDefinition
+	Permissions []security.Permission
 }
 
 func (*DatabaseSeeder) Signature() string { return "TenancyDatabaseSeeder" }

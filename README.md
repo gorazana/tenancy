@@ -2,14 +2,14 @@
 
 Standalone Go package `github.com/gorazana/tenancy`, extracted from
 `elcomware/enterprise-starter` main at `d1e7d9d1d755615f44a76e916f890f6414802610`.
-The module key remains `tenancy`; the package version is `0.4.0`.
-This release targets the Core 0.7 runtime line (`core: ^0.7`). Application
-installation requires a Gorazana CLI compatible with that runtime line.
+The module key remains `tenancy`; this branch prepares package version `0.5.0`.
+It targets the Core 0.8 runtime line (`core: ^0.8.0`) with schema-2 metadata.
+Application installation requires a Gorazana CLI compatible with that runtime line.
 
-The coordinated Core `v0.7.0` and Tenancy `v0.4.0` release is being prepared.
-For release verification, `go.mod` currently pins the public Core candidate
-`v0.6.3-0.20261202081911-c8146c6dbc63` without a local replacement. Use the
-coordinated release candidates for integration until the stable tags are available.
+Core `v0.8.0` and Tenancy `v0.5.0` form a planned coordinated next-minor release.
+The source checkpoint keeps the existing `go.mod` dependency pin until the
+coherent Core candidate is available. Release verification must use that candidate
+and complete the coordinated generated-application gates before stable tags.
 
 The following guide describes the module inside a consuming application.
 Run application commands such as `go run . artisan ...` from that application's
@@ -1395,8 +1395,8 @@ Windows verification runs only for tag pushes and manual workflow runs.
 
 To prepare a minor release, set `module.json`'s version to the next stable
 `0.N.0` version and include `[release:next-minor]` in the actual commit on
-`main`. The existing release baseline is `v0.3.0`, so the next release is
-`v0.4.0`. Then run the `ci` workflow manually on `main` with `release_minor`
+`main`. The existing release baseline is `v0.4.0`, so the next release is
+`v0.5.0`. Then run the `ci` workflow manually on `main` with `release_minor`
 set to `true`. The default is `false`; pushes and pull requests cannot create
 a release tag, even when their commit contains the marker.
 

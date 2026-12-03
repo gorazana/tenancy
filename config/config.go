@@ -6,15 +6,14 @@ import (
 	"regexp"
 	"strings"
 
+	contractsconfig "github.com/goravel/framework/contracts/config"
 	"github.com/goravel/framework/contracts/database/driver"
 	"github.com/goravel/framework/support/path"
 
 	coredatabase "github.com/gorazana/core/database"
-	"github.com/gorazana/core/facades"
 )
 
-func Register() {
-	config := facades.ConfigFor("tenancy")
+func Register(config contractsconfig.Config) {
 	hosts := []string{"localhost", "127.0.0.1", "::1"}
 	if host := config.GetString("http.host"); host != "" {
 		hosts = append(hosts, host)
@@ -100,7 +99,7 @@ func Register() {
 		// Isolated SQLite tenant databases are created here as <uuid>.sqlite.
 		"database_directory": databases,
 		// Extra PostgreSQL placement servers for isolated tenant databases.
-		"servers":          registerServers(),
+		"servers":          registerServers(config),
 		"landlord_domains": hosts,
 		// Database moves started from the page run as background jobs when a
 		// Jobs module is installed (TENANT_BACKGROUND_TRANSFERS, default true).
@@ -123,8 +122,7 @@ var serverKey = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 //	TENANT_SERVER_PREMIUM_HOST=… PORT USERNAME PASSWORD
 //	TENANT_SERVER_PREMIUM_DATABASE=postgres   (maintenance database)
 //	TENANT_SERVER_PREMIUM_SSLMODE=require
-func registerServers() []map[string]string {
-	config := facades.ConfigFor("tenancy")
+func registerServers(config contractsconfig.Config) []map[string]string {
 	var servers []map[string]string
 	for _, key := range strings.Split(fmt.Sprint(config.Env("TENANT_DATABASE_SERVERS", "")), ",") {
 		key = strings.TrimSpace(strings.ToLower(key))

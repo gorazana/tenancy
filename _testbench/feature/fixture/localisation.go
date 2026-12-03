@@ -14,6 +14,7 @@ import (
 	contractshttp "github.com/goravel/framework/contracts/http"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/i18n"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/core/workspace/domain"
@@ -35,12 +36,12 @@ var (
 
 func InstallLocalisation(t *testing.T, app foundation.Application) {
 	t.Helper()
-	catalogues, err := module.Current().CatalogueList()
+	registry, err := module.Of(app)
 	if err != nil {
 		t.Fatal(err)
 	}
 	localisation := &Localisation{messages: make(map[string]map[string]string)}
-	for _, catalogue := range catalogues {
+	for _, catalogue := range i18n.Catalogues.All(registry) {
 		files, err := fs.ReadDir(catalogue.Files, ".")
 		if err != nil {
 			t.Fatalf("read %s catalogue: %v", catalogue.Namespace, err)

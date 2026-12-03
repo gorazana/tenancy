@@ -10,16 +10,16 @@ import (
 
 // Web registers landlord-only tenant management pages and the tenant host's
 // public logo.
-func Web() {
-	selfProfile()
+func Web(router route.Router) {
+	selfProfile(router)
 	c, err := facades.Resolve[*controllers.LandlordController]("tenancy.landlord_controller")
 	if err != nil {
 		panic(err)
 	}
-	facades.Route().Middleware(middleware.Secure()).Group(func(r route.Router) {
+	router.Middleware(middleware.Secure()).Group(func(r route.Router) {
 		r.Get(domain.HostLogoPath, c.HostLogo).Name("tenancy.host_logo")
 	})
-	facades.Route().Middleware(middleware.Secure(), middleware.SingleManagement()).Group(func(r route.Router) {
+	router.Middleware(middleware.Secure(), middleware.SingleManagement()).Group(func(r route.Router) {
 		r.Get("/admin/tenants", c.Tenants).Name("tenancy.tenants.index")
 		r.Get("/admin/tenants/create", c.CreateTenant).Name("tenancy.tenants.create")
 		r.Post("/admin/tenants", c.StoreTenant).Name("tenancy.tenants.store")

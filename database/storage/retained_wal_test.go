@@ -17,7 +17,7 @@ import (
 	"github.com/ncruces/go-sqlite3"
 	"github.com/ncruces/go-sqlite3/vfs"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/module"
 )
 
 type retainedWALState struct {
@@ -150,7 +150,7 @@ func TestRetainedInspectorWALReadsCommittedTablesWithNormalCoordination(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, err := inspector.InspectRetainedTables(t.Context(), corecontracts.RetainedTableRequest{Landlord: []string{"archive_items", "missing_table"}})
+	results, err := inspector.InspectTables(t.Context(), module.TableRequest{Installation: []string{"archive_items", "missing_table"}})
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("WAL catalog inspection failed: results=%v err=%v", results, err)
 	}
@@ -205,7 +205,7 @@ func TestRetainedInspectorWALInaccessibleCoordinationIsUnavailable(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, err := inspector.InspectRetainedTables(context.Background(), corecontracts.RetainedTableRequest{Landlord: []string{"archive_items"}})
+	results, err := inspector.InspectTables(context.Background(), module.TableRequest{Installation: []string{"archive_items"}})
 	if err == nil {
 		t.Fatal("inaccessible WAL coordination was accepted as a readable store")
 	}

@@ -3,6 +3,7 @@ package tenancymodule
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,8 +17,8 @@ import (
 	frameworkfoundation "github.com/goravel/framework/foundation"
 	sqlitecontracts "github.com/goravel/sqlite/contracts"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
+	"github.com/gorazana/core/module"
 )
 
 type diagnosticTestApp struct {
@@ -57,12 +58,30 @@ func TestRetainedDiagnosticConstructionDoesNotOpenStoresOrInvokeRuntimeFactories
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := inspector.InspectRetainedTables(context.Background(), corecontracts.RetainedTableRequest{}); err != nil {
+	if _, err := inspector.InspectTables(context.Background(), module.TableRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(directory)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("diagnostic construction created files: %v (%v)", entries, err)
+	}
+}
+
+func TestRetainedDiagnosticConstructionIsPassive(t *testing.T) {
+	previous := frameworkfoundation.App
+	frameworkfoundation.App = nil
+	t.Cleanup(func() { frameworkfoundation.App = previous })
+	inspector, err := retainedTableInspector()
+	if err != nil || inspector == nil {
+		t.Fatalf("construction without runtime state = %v, %v", inspector, err)
+	}
+	if results, err := inspector.InspectTables(t.Context(), module.TableRequest{}); err != nil || len(results) != 0 {
+		t.Fatalf("empty request consulted runtime state: %v, %v", results, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := inspector.InspectTables(ctx, module.TableRequest{Installation: []string{"archive_settings"}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled request consulted runtime state: %v", err)
 	}
 }
 
@@ -74,7 +93,7 @@ func TestRetainedDiagnosticSelectedUnidentifiedDriversRemainUnavailable(t *testi
 			if err != nil {
 				t.Fatalf("profile error prevented diagnostic construction: %v", err)
 			}
-			results, err := inspector.InspectRetainedTables(t.Context(), corecontracts.RetainedTableRequest{Landlord: []string{"archive_settings"}})
+			results, err := inspector.InspectTables(t.Context(), module.TableRequest{Installation: []string{"archive_settings"}})
 			if err == nil || !strings.Contains(err.Error(), "configuration") || len(results) != 0 {
 				t.Fatalf("selected unknown engine must be unavailable, without table facts: %v; %v", results, err)
 			}
@@ -94,7 +113,7 @@ func TestRetainedDiagnosticSelectedMultipleWritersRemainUnavailable(t *testing.T
 	if err != nil {
 		t.Fatalf("profile error prevented diagnostic construction: %v", err)
 	}
-	results, err := inspector.InspectRetainedTables(t.Context(), corecontracts.RetainedTableRequest{Landlord: []string{"archive_settings"}})
+	results, err := inspector.InspectTables(t.Context(), module.TableRequest{Installation: []string{"archive_settings"}})
 	if err == nil || !strings.Contains(err.Error(), "configuration") || len(results) != 0 {
 		t.Fatalf("multiple writers must not silently inspect just the first: %v; %v", results, err)
 	}
@@ -139,7 +158,7 @@ func TestRetainedDiagnosticUnusedProfilesDoNotSuppressLandlordEvidence(t *testin
 			if err != nil {
 				t.Fatalf("unused profile blocked inspection: %v", err)
 			}
-			results, err := inspector.InspectRetainedTables(t.Context(), corecontracts.RetainedTableRequest{Landlord: []string{"archive_settings"}})
+			results, err := inspector.InspectTables(t.Context(), module.TableRequest{Installation: []string{"archive_settings"}})
 			if err != nil || len(results) != 1 || results[0].Err != nil || !reflect.DeepEqual(results[0].Present, []string{"archive_settings"}) {
 				t.Fatalf("healthy landlord evidence lost: %#v; %v", results, err)
 			}
@@ -162,7 +181,7 @@ func TestRetainedDiagnosticSelectedProfileFailureKeepsHealthyPlacements(t *testi
 	if err != nil {
 		t.Fatalf("one unavailable placement blocked all inspection: %v", err)
 	}
-	results, err := inspector.InspectRetainedTables(t.Context(), corecontracts.RetainedTableRequest{Landlord: []string{"archive_settings"}, Tenant: []string{"archive_items"}})
+	results, err := inspector.InspectTables(t.Context(), module.TableRequest{Installation: []string{"archive_settings"}, Scoped: []string{"archive_items"}})
 	if err != nil || len(results) != 4 {
 		t.Fatalf("partial inspection = %#v; %v", results, err)
 	}
@@ -174,7 +193,7 @@ func TestRetainedDiagnosticSelectedProfileFailureKeepsHealthyPlacements(t *testi
 			continue
 		}
 		want := []string{"archive_items"}
-		if result.Scope == "landlord" {
+		if result.Scope == module.InstallationStore {
 			want = []string{"archive_settings"}
 		}
 		if result.Err != nil || !reflect.DeepEqual(result.Present, want) || len(result.Missing) != 0 {
@@ -183,15 +202,18 @@ func TestRetainedDiagnosticSelectedProfileFailureKeepsHealthyPlacements(t *testi
 	}
 }
 
-func TestRetainedDiagnosticConstructionReadsConfiguredServerWithoutConnecting(t *testing.T) {
+func TestRetainedDiagnosticInspectionReadsConfiguredServerWithoutConnecting(t *testing.T) {
 	config, directory := diagnosticFixture(t, map[string]any{"diagnostic_driver": "sqlite"})
 	t.Setenv("TENANT_DATABASE_SERVERS", "extra")
 	t.Setenv("TENANT_SERVER_EXTRA_HOST", "example.invalid")
 	t.Setenv("TENANT_SERVER_EXTRA_USERNAME", "inspection")
 	t.Setenv("TENANT_SERVER_EXTRA_PASSWORD", "synthetic-private-value")
-	_, err := retainedTableInspector()
+	inspector, err := retainedTableInspector()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := inspector.InspectTables(t.Context(), module.TableRequest{Installation: []string{"archive_settings"}}); err == nil {
+		t.Fatal("missing diagnostic store was reported available")
 	}
 	profile, ok := coredatabase.ConnectionProfile(config, "tsrv_extra")
 	if !ok || profile["diagnostic_driver"] != "postgres" {

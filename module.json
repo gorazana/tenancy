@@ -1,207 +1,171 @@
 {
-  "schema": 1,
+  "schema": 2,
   "key": "tenancy",
-  "area": "platform",
-  "version": "0.4.0",
-  "core": "^0.7",
-  "facades": {
-    "Manager": "tenancy.manager"
-  },
+  "package": "github.com/gorazana/tenancy",
+  "version": "0.5.0",
+  "core": "^0.8.0",
   "title": "{tenantLabelPlural}",
   "summary": "Tenant domains, tiers, access, provisioning and database placement or transfers.",
-  "defaultGroup": "platform",
-  "starter": ">=1.0.0",
-  "requires": {
-    "modules": [],
-    "bindings": [
-      "goravel.auth",
-      "goravel.config",
-      "goravel.gate",
-      "goravel.log",
-      "goravel.orm",
-      "goravel.route",
-      "goravel.schema",
-      "goravel.session",
-      "goravel.view",
-      "security.current_identity",
-      "security.landlord_accounts",
-      "security.permission_checker",
-      "security.tenant_accounts",
-      "tenancy.administration",
-      "tenancy.repository",
-      "tenancy.resolve",
-      "workspace.registry"
-    ]
-  },
-  "enhances": {
-    "modules": [
-      "audit",
-      "documentation",
-      "jobs"
-    ],
-    "bindings": [
-      "audit.writer",
-      "documentation.registry",
-      "jobs.dispatcher",
-      "read_sources.registry",
-      "security.tenant_permissions"
-    ]
-  },
-  "conflicts": [],
-  "provides": {
-    "bindings": [
-      "tenancy.administration",
-      "tenancy.controller",
-      "tenancy.database",
-      "tenancy.databases",
-      "tenancy.directory",
-      "tenancy.identities",
-      "tenancy.landlord_controller",
-      "tenancy.licensing",
-      "tenancy.locks",
-      "tenancy.manage",
-      "tenancy.manager",
-      "tenancy.module_purges",
-      "tenancy.operations",
-      "tenancy.permissions",
-      "tenancy.platform_site",
-      "tenancy.repository",
-      "tenancy.resolve",
-      "tenancy.restores",
-      "tenancy.self_profile_controller",
-      "tenancy.snapshots",
-      "tenancy.storage",
-      "tenancy.transfer",
-      "tenancy.urls",
-      "workspace.tenants"
-    ],
-    "corePorts": []
-  },
-  "runtimeRequires": [
-    "security.landlord_accounts"
-  ],
-  "configRoot": "tenancy",
-  "env": [
+  "protected": true,
+  "provides": [
     {
-      "name": "APP_HOST",
-      "default": "",
-      "required": false,
-      "secret": false
+      "capability": "tenancy.administration",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_BACKGROUND_TRANSFERS",
-      "default": true,
-      "required": false,
-      "secret": false
+      "capability": "tenancy.controller",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_DATABASE_DIRECTORY",
-      "required": false,
-      "secret": false
+      "capability": "tenancy.database",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_DATABASE_SERVERS",
-      "default": "",
-      "required": false,
-      "secret": false
+      "capability": "tenancy.databases",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_DB_CONN_MAX_IDLE_TIME",
-      "default": 300,
-      "required": false,
-      "secret": false
+      "capability": "tenancy.directory",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_DB_MAX_IDLE_CONNS",
-      "default": 1,
-      "required": false,
-      "secret": false
+      "capability": "tenancy.identities",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_DB_MAX_OPEN_CONNS",
-      "default": 4,
-      "required": false,
-      "secret": false
+      "capability": "tenancy.landlord_controller",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_HOST_MISS_TTL",
-      "default": 5,
-      "required": false,
-      "secret": false
+      "capability": "tenancy.licensing",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_LANDLORD_DOMAINS",
-      "default": "",
-      "required": false,
-      "secret": false
+      "capability": "tenancy.locks",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_LOCK_BACKGROUND_CONNECTIONS",
-      "default": 5,
-      "required": false,
-      "secret": false
+      "capability": "tenancy.manage",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_LOCK_CONNECTIONS",
-      "default": 20,
-      "required": false,
-      "secret": false
+      "capability": "tenancy.manager",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_LOCK_DIRECTORY",
-      "required": false,
-      "secret": false
+      "capability": "tenancy.module_purges",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_LOCK_SHARED_WAIT",
-      "default": 3,
-      "required": false,
-      "secret": false
+      "capability": "tenancy.operations",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_LOCK_WAIT",
-      "default": 10,
-      "required": false,
-      "secret": false
+      "capability": "tenancy.permissions",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_LOGO_DISK",
-      "default": "local",
-      "required": false,
-      "secret": false
+      "capability": "tenancy.platform_site",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_RESOLVER_MISS_TTL",
-      "default": 5,
-      "required": false,
-      "secret": false
+      "capability": "tenancy.repository",
+      "version": "1.0"
     },
     {
-      "name": "TENANT_SHARED_CONNECTION",
-      "required": false,
-      "secret": false
+      "capability": "tenancy.resolve",
+      "version": "1.0"
+    },
+    {
+      "capability": "tenancy.restores",
+      "version": "1.0"
+    },
+    {
+      "capability": "tenancy.self_profile_controller",
+      "version": "1.0"
+    },
+    {
+      "capability": "tenancy.snapshots",
+      "version": "1.0"
+    },
+    {
+      "capability": "tenancy.storage",
+      "version": "1.0"
+    },
+    {
+      "capability": "tenancy.transfer",
+      "version": "1.0"
+    },
+    {
+      "capability": "tenancy.urls",
+      "version": "1.0"
+    },
+    {
+      "capability": "workspace.tenants",
+      "version": "1.0"
     }
   ],
-  "settings": [],
-  "permissions": [
-    "tenancy.databases.migrate",
-    "tenancy.databases.transfer",
-    "tenancy.domains.create",
-    "tenancy.domains.delete",
-    "tenancy.members.create",
-    "tenancy.profile.update",
-    "tenancy.profile.view",
-    "tenancy.tenants.create",
-    "tenancy.tenants.delete",
-    "tenancy.tenants.update",
-    "tenancy.tenants.view",
-    "tenancy.tiers.create",
-    "tenancy.tiers.delete",
-    "tenancy.tiers.update",
-    "tenancy.tiers.view"
+  "requires": [
+    {
+      "capability": "audit.writer",
+      "range": "^1",
+      "optional": true
+    },
+    {
+      "capability": "documentation.registry",
+      "range": "^1",
+      "optional": true
+    },
+    {
+      "capability": "jobs.dispatcher",
+      "range": "^1",
+      "optional": true
+    },
+    {
+      "capability": "read_sources.registry",
+      "range": "^1",
+      "optional": true
+    },
+    {
+      "capability": "security.current_identity",
+      "range": "^1"
+    },
+    {
+      "capability": "security.landlord_accounts",
+      "range": "^1"
+    },
+    {
+      "capability": "security.permission_checker",
+      "range": "^1"
+    },
+    {
+      "capability": "security.tenant_accounts",
+      "range": "^1"
+    },
+    {
+      "capability": "security.tenant_permissions",
+      "range": "^1",
+      "optional": true
+    },
+    {
+      "capability": "tenancy.administration",
+      "range": "^1"
+    },
+    {
+      "capability": "tenancy.repository",
+      "range": "^1"
+    },
+    {
+      "capability": "tenancy.resolve",
+      "range": "^1"
+    },
+    {
+      "capability": "workspace.registry",
+      "range": "^1"
+    }
   ],
-  "tables": {
-    "landlord": [
+  "storage": {
+    "installation": [
       "tenants",
       "tenant_domains",
       "tenant_landlord_access",
@@ -211,187 +175,90 @@
       "tenant_databases",
       "tenant_tier_servers",
       "tenant_restore_claims"
-    ],
-    "tenant": []
-  },
-  "migrations": {
-    "landlord": [
-      "20261108000000_create_landlord_tenancy_tables",
-      "20261109000000_add_landlord_administration_metadata",
-      "20261113000000_create_tenant_profiles",
-      "20261114000000_create_tenant_databases",
-      "20261115000000_add_tenant_database_servers",
-      "20261116000000_add_tenant_primary_domains",
-      "20261117000000_create_tenant_restore_claims",
-      "20261118000000_add_tenant_purpose",
-      "20261130000000_detach_landlord_accounts"
-    ],
-    "tenant": []
-  },
-  "seeders": {
-    "required": [
-      "TenancyPermissionSeeder",
-      "TenancyDatabaseSeeder"
-    ],
-    "demo": []
-  },
-  "routes": {
-    "web": [
-      "/settings/logo",
-      "/settings/logo/remove",
-      "/settings/profile",
-      "/tenant-logo"
-    ],
-    "api": [
-      "/api/workspace"
-    ],
-    "admin": [
-      "/admin/tenants",
-      "/admin/tenants/create",
-      "/admin/tenants/{id}",
-      "/admin/tenants/{id}/archive",
-      "/admin/tenants/{id}/domains",
-      "/admin/tenants/{id}/domains/primary",
-      "/admin/tenants/{id}/domains/remove",
-      "/admin/tenants/{id}/edit",
-      "/admin/tenants/{id}/logo",
-      "/admin/tenants/{id}/logo/remove",
-      "/admin/tenants/{id}/migrate",
-      "/admin/tenants/{id}/owner",
-      "/admin/tenants/{id}/owner/invitation",
-      "/admin/tenants/{id}/owner/password",
-      "/admin/tenants/{id}/profile",
-      "/admin/tenants/{id}/restore",
-      "/admin/tenants/{id}/status",
-      "/admin/tenants/{id}/transfer",
-      "/admin/tiers",
-      "/admin/tiers/{code}",
-      "/admin/tiers/{code}/delete",
-      "/api/admin/tenants",
-      "/api/admin/tenants/assigned",
-      "/api/admin/tenants/selection",
-      "/api/admin/tenants/{id}",
-      "/api/admin/tenants/{id}/domains",
-      "/api/admin/tenants/{id}/members",
-      "/api/admin/tenants/{id}/migrate",
-      "/api/admin/tenants/{id}/status",
-      "/api/admin/tenants/{id}/transfer"
     ]
   },
-  "launcher": [
-    "tenancy",
-    "tenant-profile"
-  ],
-  "icons": [
-    "profile",
-    "tenants"
-  ],
-  "catalogue": "tenancy",
-  "registries": {
-    "jobTypes": [
-      "tenancy.database_transfer"
-    ],
-    "auditTypes": [
-      "tenancy.database.migrated",
-      "tenancy.database.transferred",
-      "tenancy.domain.added",
-      "tenancy.domain.primary_changed",
-      "tenancy.domain.removed",
-      "tenancy.member.added",
-      "tenancy.owner.invitation_requested",
-      "tenancy.owner.password_reset",
-      "tenancy.owner.provisioned",
-      "tenancy.resolution.failed",
-      "tenancy.tenant.archived",
-      "tenancy.tenant.created",
-      "tenancy.tenant.logo_changed",
-      "tenancy.tenant.profile_saved",
-      "tenancy.tenant.restored",
-      "tenancy.tenant.status_changed",
-      "tenancy.tenant.updated",
-      "tenancy.tier.deleted",
-      "tenancy.tier.saved"
-    ],
-    "features": [],
-    "scheduledTasks": [],
-    "sequences": []
-  },
-  "licences": [],
-  "legacyNames": [
-    "/admin/tenants",
-    "/admin/tenants/create",
-    "/admin/tenants/{id}",
-    "/admin/tenants/{id}/archive",
-    "/admin/tenants/{id}/domains",
-    "/admin/tenants/{id}/domains/primary",
-    "/admin/tenants/{id}/domains/remove",
-    "/admin/tenants/{id}/edit",
-    "/admin/tenants/{id}/logo",
-    "/admin/tenants/{id}/logo/remove",
-    "/admin/tenants/{id}/migrate",
-    "/admin/tenants/{id}/owner",
-    "/admin/tenants/{id}/owner/invitation",
-    "/admin/tenants/{id}/owner/password",
-    "/admin/tenants/{id}/profile",
-    "/admin/tenants/{id}/restore",
-    "/admin/tenants/{id}/status",
-    "/admin/tenants/{id}/transfer",
-    "/admin/tiers",
-    "/admin/tiers/{code}",
-    "/admin/tiers/{code}/delete",
-    "/api/admin/tenants",
-    "/api/admin/tenants/assigned",
-    "/api/admin/tenants/selection",
-    "/api/admin/tenants/{id}",
-    "/api/admin/tenants/{id}/domains",
-    "/api/admin/tenants/{id}/members",
-    "/api/admin/tenants/{id}/migrate",
-    "/api/admin/tenants/{id}/status",
-    "/api/admin/tenants/{id}/transfer",
-    "/api/workspace",
-    "/settings/logo",
-    "/settings/logo/remove",
-    "/settings/profile",
-    "/tenant-logo",
-    "APP_HOST",
-    "TENANT_BACKGROUND_TRANSFERS",
-    "TENANT_DATABASE_DIRECTORY",
-    "TENANT_DATABASE_SERVERS",
-    "TENANT_DB_CONN_MAX_IDLE_TIME",
-    "TENANT_DB_MAX_IDLE_CONNS",
-    "TENANT_DB_MAX_OPEN_CONNS",
-    "TENANT_HOST_MISS_TTL",
-    "TENANT_LANDLORD_DOMAINS",
-    "TENANT_LOCK_BACKGROUND_CONNECTIONS",
-    "TENANT_LOCK_CONNECTIONS",
-    "TENANT_LOCK_DIRECTORY",
-    "TENANT_LOCK_SHARED_WAIT",
-    "TENANT_LOCK_WAIT",
-    "TENANT_LOGO_DISK",
-    "TENANT_RESOLVER_MISS_TTL",
-    "TENANT_SERVER_*_DATABASE",
-    "TENANT_SERVER_*_HOST",
-    "TENANT_SERVER_*_LABEL",
-    "TENANT_SERVER_*_PASSWORD",
-    "TENANT_SERVER_*_PORT",
-    "TENANT_SERVER_*_SSLMODE",
-    "TENANT_SERVER_*_USERNAME",
-    "TENANT_SHARED_CONNECTION",
-    "tenant-profile",
-    "tenant_database_claims",
-    "tenant_databases",
-    "tenant_domains",
-    "tenant_landlord_access",
-    "tenant_profiles",
-    "tenant_restore_claims",
-    "tenant_tier_servers",
-    "tenant_tiers",
-    "tenants",
-    "workspace.tenants"
-  ],
-  "vocabulary": "neutral",
-  "data": {
-    "retainable": true
-  },
-  "package": "github.com/gorazana/tenancy"
+  "env": [
+    {
+      "name": "APP_HOST",
+      "default": "",
+      "secret": false
+    },
+    {
+      "name": "TENANT_BACKGROUND_TRANSFERS",
+      "default": true,
+      "secret": false
+    },
+    {
+      "name": "TENANT_DATABASE_DIRECTORY",
+      "secret": false
+    },
+    {
+      "name": "TENANT_DATABASE_SERVERS",
+      "default": "",
+      "secret": false
+    },
+    {
+      "name": "TENANT_DB_CONN_MAX_IDLE_TIME",
+      "default": 300,
+      "secret": false
+    },
+    {
+      "name": "TENANT_DB_MAX_IDLE_CONNS",
+      "default": 1,
+      "secret": false
+    },
+    {
+      "name": "TENANT_DB_MAX_OPEN_CONNS",
+      "default": 4,
+      "secret": false
+    },
+    {
+      "name": "TENANT_HOST_MISS_TTL",
+      "default": 5,
+      "secret": false
+    },
+    {
+      "name": "TENANT_LANDLORD_DOMAINS",
+      "default": "",
+      "secret": false
+    },
+    {
+      "name": "TENANT_LOCK_BACKGROUND_CONNECTIONS",
+      "default": 5,
+      "secret": false
+    },
+    {
+      "name": "TENANT_LOCK_CONNECTIONS",
+      "default": 20,
+      "secret": false
+    },
+    {
+      "name": "TENANT_LOCK_DIRECTORY",
+      "secret": false
+    },
+    {
+      "name": "TENANT_LOCK_SHARED_WAIT",
+      "default": 3,
+      "secret": false
+    },
+    {
+      "name": "TENANT_LOCK_WAIT",
+      "default": 10,
+      "secret": false
+    },
+    {
+      "name": "TENANT_LOGO_DISK",
+      "default": "local",
+      "secret": false
+    },
+    {
+      "name": "TENANT_RESOLVER_MISS_TTL",
+      "default": 5,
+      "secret": false
+    },
+    {
+      "name": "TENANT_SHARED_CONNECTION",
+      "secret": false
+    }
+  ]
 }

@@ -5,15 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"github.com/goravel/framework/contracts/binding"
+	contractsconfig "github.com/goravel/framework/contracts/config"
 	contractsfilesystem "github.com/goravel/framework/contracts/filesystem"
 	"github.com/goravel/framework/contracts/foundation"
+	"github.com/goravel/framework/contracts/route"
 	coreauthz "github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
 	corefilesystem "github.com/gorazana/core/filesystem"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/http/pipeline"
+	"github.com/gorazana/core/i18n"
 	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/observe"
+	tenancyconfig "github.com/gorazana/tenancy/config"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/database/repositories"
 	"github.com/gorazana/tenancy/database/storage"
@@ -45,8 +52,8 @@ const (
 const resolverTimeout = 5 * time.Second
 
 type TenancyProvider struct {
-	Permissions []corecontracts.PermissionDefinition
-	Routes      []func()
+	Permissions []security.Permission
+	Routes      []func(route.Router)
 	// Catalogue holds resources/lang/<locale>.json, registered as "tenancy".
 	Catalogue fs.FS
 }
@@ -57,11 +64,24 @@ func (*TenancyProvider) Relationship() binding.Relationship {
 		Dependencies: []string{binding.Config, binding.Orm, binding.Schema, binding.Auth, binding.Session, binding.Gate, binding.Log, binding.View, binding.Route, corecontracts.WorkspaceRegistryBinding, corecontracts.LandlordAccountsBinding, corecontracts.TenantAccountsBinding, corecontracts.CurrentIdentityBinding, corecontracts.PermissionCheckerBinding},
 	}
 }
+func (*TenancyProvider) Configure(cfg contractsconfig.Config) error {
+	tenancyconfig.Register(cfg)
+	return nil
+}
+
 func (p *TenancyProvider) Register(app foundation.Application) {
+	registrar := module.For(app, "tenancy")
+	security.Declarations.Add(registrar, p.Permissions...)
+	pipeline.Middleware.Add(registrar, pipeline.Stage{When: pipeline.BeforeSession, Handler: middleware.DomainsFor(func() (string, uint) { return tenancyconfig.OrganisationMode(), tenancyconfig.DefaultOrganisation() })})
+	pipeline.BodyLimits.Add(registrar, pipeline.BodyLimit{Route: "POST /admin/tenants/*/logo", Bytes: 3 << 20}, pipeline.BodyLimit{Route: "POST /settings/logo", Bytes: 3 << 20})
+	observe.SensitiveKeys.Add(registrar, middleware.LogContextKeys()...)
+
 	registerHelp()
-	module.APIOperations("tenancy", apiOperations()...)
-	module.Catalogues("tenancy", "tenancy", p.Catalogue)
-	p.registerLifecycle()
+	for _, operation := range apiOperations() {
+		pipeline.RouteRules.Add(registrar, operation.rule)
+	}
+	i18n.Catalogues.Add(registrar, i18n.Catalogue{Namespace: "tenancy", Files: p.Catalogue})
+	p.registerLifecycle(app)
 	registerSelfProfile(app)
 	app.Singleton(ManagerBinding, func(app foundation.Application) (any, error) {
 		migrations, err := module.Current().TenantMigrationList()
@@ -286,7 +306,9 @@ func (p *TenancyProvider) Boot(app foundation.Application) {
 		panic(err)
 	}
 	// Every Tenancy permission is a landlord grant.
-	coreauthz.RegisterPermissions(app.MakeGate(), p.Permissions, corehttp.LandlordUserID, checker, app.MakeLog())
+	if err := coreauthz.RegisterPermissions(app, app.MakeGate(), "tenancy", p.Permissions, corehttp.LandlordUserID, checker, app.MakeLog()); err != nil {
+		panic(err)
+	}
 	registry, err := makeService[corecontracts.WorkspaceRegistry](app, corecontracts.WorkspaceRegistryBinding)
 	if err != nil {
 		panic(err)
