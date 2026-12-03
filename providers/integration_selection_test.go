@@ -6,12 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
 
+	frameworkconfig "github.com/goravel/framework/config"
 	"github.com/goravel/framework/contracts/binding"
-	"github.com/goravel/framework/contracts/config"
 	"github.com/goravel/framework/contracts/foundation"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/module"
@@ -64,7 +65,8 @@ func TestOptionalProvidersFinalizeWithoutIntegrationBindings(t *testing.T) {
 			for _, present := range []bool{false, true} {
 				t.Run(fmt.Sprintf("registry_present=%v", present), func(t *testing.T) {
 					app := fakes.App(t)
-					cfg := &integrationSelectionConfig{}
+					cfg := frameworkconfig.NewApplication(filepath.Join(t.TempDir(), "missing.env"))
+					cfg.Add("core.capabilities", map[string]any{})
 					app.Instance(binding.Config, cfg)
 					admin := &usecases.Administration{}
 					checker := &struct {
@@ -162,18 +164,6 @@ func TestSelectedIntegrationRegistrationFailuresAreSafe(t *testing.T) {
 			})
 		}
 	}
-}
-
-type integrationSelectionConfig struct{ config.Config }
-
-func (*integrationSelectionConfig) Get(key string, defaults ...any) any {
-	if key == "core.capabilities" {
-		return map[string]any{}
-	}
-	if len(defaults) != 0 {
-		return defaults[0]
-	}
-	return nil
 }
 
 type integrationPorts struct{ values map[string]any }
