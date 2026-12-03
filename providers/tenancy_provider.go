@@ -62,7 +62,7 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 	pipeline.BodyLimits.Add(registrar, pipeline.BodyLimit{Route: "POST /admin/tenants/*/logo", Bytes: 3 << 20}, pipeline.BodyLimit{Route: "POST /settings/logo", Bytes: 3 << 20})
 	observe.SensitiveKeys.Add(registrar, middleware.LogContextKeys()...)
 
-	registerHelp()
+	registerHelp(app)
 	for _, operation := range apiOperations() {
 		pipeline.RouteRules.Add(registrar, operation.rule)
 	}

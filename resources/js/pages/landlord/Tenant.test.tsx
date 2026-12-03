@@ -388,15 +388,15 @@ it('hides every ordinary write form during a transfer, even with grants', () => 
   }
 })
 
-it('forwards registered domain and owner guide targets to their real native forms', () => {
+it('keeps the domain and owner native form endpoints and inputs', () => {
   const domains = show({ tab: 'domains' })
-  const domain = domains.container.querySelector('[data-ui-guide="tenancy.domain.save"]')
+  const domain = domains.container.querySelector('form[action="/admin/tenants/1/domains"]')
   expect(domain).toBeInstanceOf(HTMLFormElement)
   expect(domain?.getAttribute('action')).toBe('/admin/tenants/1/domains')
   expect(domain?.querySelector('input[name="host"]')).not.toBeNull()
   cleanup()
   const people = show({ tab: 'people' })
-  const owner = people.container.querySelector('[data-ui-guide="tenancy.owner.save"]')
+  const owner = people.container.querySelector('form[action="/admin/tenants/1/owner"]')
   expect(owner).toBeInstanceOf(HTMLFormElement)
   expect(owner?.getAttribute('action')).toBe('/admin/tenants/1/owner')
   expect(owner?.querySelector('input[name="owner_name"]')).not.toBeNull()

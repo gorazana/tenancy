@@ -18,14 +18,12 @@ export function RecordForm({
   className = 'ui-form',
   noValidate = false,
   ariaLabel,
-  'data-ui-guide': guide,
 }: {
   action: string
   children?: ReactNode
   label: string
   /** Names the button precisely when several rows repeat the same label. */
   ariaLabel?: string
-  'data-ui-guide'?: string
   busyLabel?: string
   glyph?: string
   intent?: 'danger'
@@ -70,7 +68,6 @@ export function RecordForm({
   }
   return (
     <form
-      data-ui-guide={guide}
       className={className}
       action={action}
       method="post"

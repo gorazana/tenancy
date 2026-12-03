@@ -665,20 +665,28 @@ platform realm of `WorkspaceLayout` and without a repeated realm badge.
 Pages use typed `http/props` props. There are no Go page templates, module
 view loader or router rebuild.
 
-### Guided Help
+### Help articles
 
-The provider registers the Help guides `tenancy.create_tenant`,
-`tenancy.domain`, `tenancy.tier`, `tenancy.owner` and `tenancy.branding`.
-English and French articles live in `providers/help_articles`; literal guide
-anchors stay on the real controls. Completion reads stored data (or an
-explicit core capability) after immutable actor, scope and ability checks; guide clicks
-never complete a task.
+The provider contributes the content items `tenancy.create_tenant`,
+`tenancy.domain`, `tenancy.tier`, `tenancy.owner` and `tenancy.branding` through
+`ui.Help`. English and French articles live in `providers/help_articles`.
 
-The branding guide reviews the saved tenant name and logo at
-`/settings/profile` under `tenancy.profile.view`. Its `tenancy.branding.review`
-anchor wraps that page's heading and needs only view permission. Completion
-rechecks the same ability before reading whether the current tenant has a
-name and logo.
+Each item follows its destination page's current permission:
+
+| Item | Destination | Permission |
+| --- | --- | --- |
+| `tenancy.create_tenant` | `tenancy.tenants.create` | `tenancy.tenants.create` |
+| `tenancy.domain`, `tenancy.owner` | `tenancy.tenants.index` | `tenancy.tenants.view` |
+| `tenancy.tier` | `tenancy.tiers.index` | `tenancy.tiers.view` |
+| `tenancy.branding` | `tenancy.profile.show` | `tenancy.profile.view` |
+
+The branding article keeps its `/settings/profile` destination and the
+current tenant's profile permission. Core checks the destination's
+`pipeline.RouteRule` for the current request, including the application's Gate
+hooks and current grants.
+
+The coordinated step-5 release removes Help completion tasks and guided
+steps. The managed-space page keeps its separate business readiness checklist.
 
 ## Operations
 
@@ -1444,7 +1452,7 @@ A moved `main` requires a new workflow run for its current commit.
 - [Jobs](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/platform/jobs/README.md): background transfers
 - [Notifications](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/collaboration/notifications/README.md): mail
   providers for owner invitations
-- [Help](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/content/help/README.md): audience and guide contract
+- [Help articles](#help-articles): route-authorized content
 - [Search](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/records/search/README.md): `SEARCH_CONCURRENCY`
 - [Module lifecycle](https://github.com/gorazana/core/blob/main/module/README.md)
 - [Known limitations](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/docs/known-limitations.md)

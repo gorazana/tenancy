@@ -4,7 +4,7 @@ Créez le premier compte pouvant se connecter à un espace géré. Il est distin
 
 ## Étapes
 
-1. Ouvrez le plus ancien espace non archivé que vous gérez, celui suivi pour les tâches de création et de domaine.
+1. Ouvrez l’espace géré pour lequel vous souhaitez créer le premier responsable.
 2. Sélectionnez « Personnes » et repérez le formulaire du premier responsable.
 3. Saisissez son nom et son adresse e-mail. Définissez un mot de passe initial et ressaisissez-le dans « Confirmer le mot de passe ».
 4. Validez le formulaire et attendez la confirmation.

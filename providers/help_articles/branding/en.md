@@ -10,10 +10,10 @@ Review the saved name and logo on your profile page.
 
 ## What happens next
 
-This task completes when the profile has a saved name and logo. The profile page also contains optional contact and address details.
+The profile page shows the saved name and logo. It also contains optional contact and address details.
 
 ## Common problems
 
-If the task remains incomplete, check that a logo has been saved. If you can only view the profile, ask someone with profile update permission to upload it. Ask your platform operator for any name correction.
+If the logo is missing, check that it has been saved. If you can only view the profile, ask someone with profile update permission to upload it. Ask your platform operator for any name correction.
 
 [Open the profile](/settings/profile)
