@@ -46,8 +46,12 @@ func TestTransferPermissionPrecedesEveryDatabaseResolution(t *testing.T) {
 				return nil
 			})
 			ctx := transferActor(t)
-			if name == "missing actor" { ctx = t.Context() }
-			if name == "tenant actor" { ctx = scope.WithTenant(ctx, 7) }
+			if name == "missing actor" {
+				ctx = t.Context()
+			}
+			if name == "tenant actor" {
+				ctx = scope.WithTenant(ctx, 7)
+			}
 			resolutions := 0
 			app.Bind(DatabasesBinding, func(contractsfoundation.Application) (any, error) {
 				resolutions++
@@ -58,8 +62,12 @@ func TestTransferPermissionPrecedesEveryDatabaseResolution(t *testing.T) {
 				t.Fatalf("permission rejection reached storage or lost classification: %v, resolutions=%d", err, resolutions)
 			}
 			wantChecks := 1
-			if name == "missing actor" || name == "tenant actor" || name == "Gate Before denial" { wantChecks = 0 }
-			if grants.calls != wantChecks { t.Fatalf("grant lookups = %d, want %d", grants.calls, wantChecks) }
+			if name == "missing actor" || name == "tenant actor" || name == "Gate Before denial" {
+				wantChecks = 0
+			}
+			if grants.calls != wantChecks {
+				t.Fatalf("grant lookups = %d, want %d", grants.calls, wantChecks)
+			}
 		})
 	}
 }
@@ -70,13 +78,17 @@ func TestTransferRejectsUnhealthyRegistryBeforeGateAndStorage(t *testing.T) {
 			app, r := prepareTransferJob(t)
 			handle := registeredTransfer(t, r)
 			if name != "unfinished" {
-				if err := r.Finalize(); err != nil { t.Fatal(err) }
+				if err := r.Finalize(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if name == "missing" {
 				app.Instance("core.modules", nil)
 				app.Fresh("core.modules")
 			}
-			if name == "late contribution" { jobs.Jobs.Add(module.For(app, "tenancy"), transferJob(app)) }
+			if name == "late contribution" {
+				jobs.Jobs.Add(module.For(app, "tenancy"), transferJob(app))
+			}
 			resolutions := 0
 			for _, key := range []string{binding.Gate, DatabasesBinding} {
 				app.Bind(key, func(contractsfoundation.Application) (any, error) {
@@ -102,25 +114,41 @@ func TestTransferKeepsCancellationAndCompleteGateFailureCauses(t *testing.T) {
 			ctx, cancel := context.WithCancel(transferActor(t))
 			defer cancel()
 			var failures *coredatabase.RequestFailures
-			if name != "lookup failure without request state" { ctx, failures = coredatabase.WithRequestFailures(ctx) }
+			if name != "lookup failure without request state" {
+				ctx, failures = coredatabase.WithRequestFailures(ctx)
+			}
 			grants := &transferGrants{allow: true}
-			if name == "lookup failure without request state" { grants.err = wrapped }
+			if name == "lookup failure without request state" {
+				grants.err = wrapped
+			}
 			allowTransfer(t, app, grants, func(gateCtx context.Context, _ string, _ map[string]any) contractsaccess.Response {
-				if name == "cancelled during Gate" { cancel() }
-				if name == "failure during Gate" { coredatabase.FailuresFrom(gateCtx).Mark(wrapped) }
+				if name == "cancelled during Gate" {
+					cancel()
+				}
+				if name == "failure during Gate" {
+					coredatabase.FailuresFrom(gateCtx).Mark(wrapped)
+				}
 				return nil
 			})
-			if name == "cancelled before Gate" { cancel() }
-			if name == "failure before Gate" { failures.Mark(wrapped) }
+			if name == "cancelled before Gate" {
+				cancel()
+			}
+			if name == "failure before Gate" {
+				failures.Mark(wrapped)
+			}
 			resolutions := 0
 			app.Bind(DatabasesBinding, func(contractsfoundation.Application) (any, error) {
 				resolutions++
 				return nil, nil
 			})
 			err := registeredTransfer(t, r)(ctx, usecases.TransferPayload{Tenant: 7})
-			if err == nil || resolutions != 0 || strings.Contains(err.Error(), "private") { t.Fatalf("failed admission reached storage or leaked: %v, %d", err, resolutions) }
+			if err == nil || resolutions != 0 || strings.Contains(err.Error(), "private") {
+				t.Fatalf("failed admission reached storage or leaked: %v, %d", err, resolutions)
+			}
 			if strings.HasPrefix(name, "cancelled") {
-				if !errors.Is(err, context.Canceled) || errs.KindOf(err) != errs.Timeout { t.Fatalf("lost cancellation: %v", err) }
+				if !errors.Is(err, context.Canceled) || errs.KindOf(err) != errs.Timeout {
+					t.Fatalf("lost cancellation: %v", err)
+				}
 			} else if !errors.Is(err, wrapped) || !errors.Is(err, typed) || !errors.Is(err, private) || errs.KindOf(err) != errs.Unavailable || errs.CodeOf(err) != typed.Code {
 				t.Fatalf("lost complete permission failure cause: %v", err)
 			}

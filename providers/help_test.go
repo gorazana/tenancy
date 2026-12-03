@@ -20,16 +20,20 @@ import (
 func TestHelpItemsPreserveContentAndOwnedDestinations(t *testing.T) {
 	f := newHelpFixture(t)
 	items := ui.Help.All(f.registry)
-	want := []struct { key, title, route, path, permission, article string }{
+	want := []struct{ key, title, route, path, permission, article string }{
 		{"tenancy.create_tenant", "tenancy.help_create_tenant_title", "tenancy.tenants.create", "/admin/tenants/create", "tenancy.tenants.create", "create_tenant"},
 		{"tenancy.domain", "tenancy.help_domain_title", "tenancy.tenants.index", "/admin/tenants", "tenancy.tenants.view", "domain"},
 		{"tenancy.tier", "tenancy.help_tier_title", "tenancy.tiers.index", "/admin/tiers", "tenancy.tiers.view", "tier"},
 		{"tenancy.owner", "tenancy.help_owner_title", "tenancy.tenants.index", "/admin/tenants", "tenancy.tenants.view", "owner"},
 		{"tenancy.branding", "tenancy.help_branding_title", "tenancy.profile.show", "/settings/profile", "tenancy.profile.view", "branding"},
 	}
-	if len(items) != len(want) { t.Fatalf("Help items = %+v", items) }
+	if len(items) != len(want) {
+		t.Fatalf("Help items = %+v", items)
+	}
 	routes, err := corehttp.ClientRoutes(f.app)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, expected := range want {
 		t.Run(expected.key, func(t *testing.T) {
 			item := items[i]
@@ -46,7 +50,9 @@ func TestHelpItemsPreserveContentAndOwnedDestinations(t *testing.T) {
 			}
 			for _, locale := range []string{"en", "fr"} {
 				body, err := fs.ReadFile(item.Body, locale+".md")
-				if err != nil { t.Fatal(err) }
+				if err != nil {
+					t.Fatal(err)
+				}
 				original, err := fs.ReadFile(helpArticles, "help_articles/"+expected.article+"/"+locale+".md")
 				if err != nil || len(body) == 0 || !bytes.Equal(body, original) {
 					t.Fatalf("%s article was lost or crossed: %v", locale, err)
@@ -58,11 +64,11 @@ func TestHelpItemsPreserveContentAndOwnedDestinations(t *testing.T) {
 
 func TestHelpVisibilityUsesDestinationPermissions(t *testing.T) {
 	for _, test := range []struct {
-		name string
-		tenant scope.TenantID
-		grants map[string]bool
+		name       string
+		tenant     scope.TenantID
+		grants     map[string]bool
 		beforeDeny bool
-		want []string
+		want       []string
 	}{
 		{name: "no page permission"},
 		{name: "managed spaces page", grants: map[string]bool{"tenancy.tenants.view": true}, want: []string{"tenancy.domain", "tenancy.owner"}},
@@ -81,7 +87,9 @@ func TestHelpVisibilityUsesDestinationPermissions(t *testing.T) {
 				return nil
 			})
 			got := requestHelp(controller, helpContextFor(t, test.tenant, 31)).keys(t)
-			if !slices.Equal(got, test.want) { t.Fatalf("visible Help = %v, want %v", got, test.want) }
+			if !slices.Equal(got, test.want) {
+				t.Fatalf("visible Help = %v, want %v", got, test.want)
+			}
 		})
 	}
 }
@@ -89,10 +97,14 @@ func TestHelpVisibilityUsesDestinationPermissions(t *testing.T) {
 func TestBrandingHelpUsesTenantProfileRouteAndAbility(t *testing.T) {
 	f := newHelpFixture(t)
 	item, found := ui.Help.Get(f.registry, "tenancy.branding")
-	if !found || item.Route != "tenancy.profile.show" { t.Fatalf("branding item = %+v, found=%v", item, found) }
+	if !found || item.Route != "tenancy.profile.show" {
+		t.Fatalf("branding item = %+v, found=%v", item, found)
+	}
 	for _, locale := range []string{"en", "fr"} {
 		body, err := fs.ReadFile(item.Body, locale+".md")
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 		if !strings.Contains(string(body), "](/settings/profile)") || strings.Contains(string(body), "](/account)") {
 			t.Fatalf("%s branding article does not link to the tenant profile", locale)
 		}
@@ -144,13 +156,17 @@ func TestDomainHelpKeepsManualInstructions(t *testing.T) {
 	for _, locale := range []string{"en", "fr"} {
 		t.Run(locale, func(t *testing.T) {
 			article, err := fs.ReadFile(helpArticles, "help_articles/domain/"+locale+".md")
-			if err != nil { t.Fatal(err) }
+			if err != nil {
+				t.Fatal(err)
+			}
 			body := string(article)
 			if !strings.Contains(body, "](/admin/tenants)") || !strings.Contains(body, "DNS") || !strings.Contains(body, "TLS") {
 				t.Fatal("domain instructions or existing destination were lost")
 			}
 			for _, removed := range []string{"oldest", "la plus ancienne", "checklist", "liste de configuration"} {
-				if strings.Contains(body, removed) { t.Fatalf("article still promises removed Help behavior: %q", removed) }
+				if strings.Contains(body, removed) {
+					t.Fatalf("article still promises removed Help behavior: %q", removed)
+				}
 			}
 			body = strings.ReplaceAll(body, "(/admin/tenants)", "")
 			if strings.Contains(strings.ToLower(body), "tenant") || strings.Contains(body, "{") {

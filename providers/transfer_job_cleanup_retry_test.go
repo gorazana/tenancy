@@ -23,16 +23,22 @@ func TestTransferHandlerRetriesPersistedCleanupWithoutRecopying(t *testing.T) {
 			journal.fail["clear"] = failure
 			handle := registeredTransfer(t, r)
 			payload := usecases.TransferPayload{Tenant: 7, Connection: "isolated", From: "shared"}
-			if err := handle(transferActor(t), payload); !errors.Is(err, failure) { t.Fatalf("cleanup write failure = %v", err) }
+			if err := handle(transferActor(t), payload); !errors.Is(err, failure) {
+				t.Fatalf("cleanup write failure = %v", err)
+			}
 			state := transferState(t, journal)
-			if state.Status != domain.StatusActive || state.Connection != "isolated" || state.PendingConnection != "" || state.CleanupConnection != "shared" || state.Version != 2 { t.Fatalf("missing retry marker before retry: %+v", state) }
+			if state.Status != domain.StatusActive || state.Connection != "isolated" || state.PendingConnection != "" || state.CleanupConnection != "shared" || state.Version != 2 {
+				t.Fatalf("missing retry marker before retry: %+v", state)
+			}
 			delete(journal.fail, "clear")
 			if entry == "move" {
 				// A replay of a dropdown request resumes the existing journal;
 				// it must not try to provision another isolated database.
 				payload = usecases.TransferPayload{Tenant: 7, Destination: "new", From: "shared"}
 			}
-			if err := handle(transferActor(t), payload); err != nil { t.Fatal(err) }
+			if err := handle(transferActor(t), payload); err != nil {
+				t.Fatal(err)
+			}
 			state = transferState(t, journal)
 			if state.Status != domain.StatusActive || state.Connection != "isolated" || state.PendingConnection != "" || state.CleanupConnection != "" || state.Version != 2 {
 				t.Fatalf("successful retry left its persisted cleanup marker: %+v", state)

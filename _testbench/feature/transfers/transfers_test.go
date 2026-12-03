@@ -148,22 +148,30 @@ func TestMoveStartedFromThePageDispatchesRegisteredJob(t *testing.T) {
 	// Invoke the actual registered handler with a fresh execution context,
 	// after both HTTP requests have finished.
 	registry, err := module.Of(app)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	definition, found := corejobs.Jobs.Get(registry, usecases.TransferJob)
 	if !found || definition.Name != usecases.TransferJob || definition.Timeout != 6*time.Hour || definition.MaxAttempts != 3 || definition.Backoff != time.Minute || !definition.Unique {
 		t.Fatal("tenancy.database_transfer lost its execution policy")
 	}
 	handle, typed := definition.Handle.(func(context.Context, usecases.TransferPayload) error)
-	if !typed { t.Fatalf("unexpected transfer handler: %T", definition.Handle) }
+	if !typed {
+		t.Fatalf("unexpected transfer handler: %T", definition.Handle)
+	}
 	jobContext := scope.WithActor(t.Context(), scope.Actor{ID: scope.ActorID(operator), Kind: scope.User})
-	if err := handle(jobContext, payload); err != nil { t.Fatal(err) }
+	if err := handle(jobContext, payload); err != nil {
+		t.Fatal(err)
+	}
 	moved := connection()
 	if !strings.HasPrefix(moved, "tdb_") {
 		t.Fatalf("after the job the tenant uses %q", moved)
 	}
 	// Completion is the existing owner journal, not a second Jobs progress row.
 	var status, pending, cleanup string
-	if err := pool.QueryRow("SELECT status, pending_connection, cleanup_connection FROM tenants WHERE id = ?", tenant).Scan(&status, &pending, &cleanup); err != nil { t.Fatal(err) }
+	if err := pool.QueryRow("SELECT status, pending_connection, cleanup_connection FROM tenants WHERE id = ?", tenant).Scan(&status, &pending, &cleanup); err != nil {
+		t.Fatal(err)
+	}
 	if status != "active" || pending != "" || cleanup != "" {
 		t.Fatalf("incomplete transfer journal: status=%q pending=%q cleanup=%q connection=%q", status, pending, cleanup, moved)
 	}

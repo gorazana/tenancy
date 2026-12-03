@@ -21,7 +21,7 @@ type postgresMetadataDriver struct {
 func (d postgresMetadataDriver) Pool() database.Pool {
 	return database.Pool{Writers: []database.Config{d.config}}
 }
-func (d postgresMetadataDriver) Grammar() driver.Grammar { return postgres.NewGrammar(d.config.Prefix) }
+func (d postgresMetadataDriver) Grammar() driver.Grammar   { return postgres.NewGrammar(d.config.Prefix) }
 func (postgresMetadataDriver) Processor() driver.Processor { return postgres.NewProcessor() }
 
 // metadataQueries records the actual pinned PostgreSQL grammar's SQL, so
@@ -69,7 +69,7 @@ func (q metadataQuery) Scan(value any) error {
 func TestPostgreSQLMetadataUsesSelectedSchemaAndSinglePrefix(t *testing.T) {
 	for _, tc := range []struct {
 		name, configured, table, namespace, column string
-		keys                                      []string
+		keys                                       []string
 	}{
 		{"selected", "verify_schema", "notes", "verify_schema", "selected_only", []string{"tenant_id", "id"}},
 		{"explicit", "verify_schema", "archive.notes", "archive", "archive_only", []string{"tenant_id", "id"}},

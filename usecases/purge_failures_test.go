@@ -190,7 +190,7 @@ func TestPurgeProtectsNewPlacementsReadUnderTheLock(t *testing.T) {
 
 func TestPurgeUninspectedStoreRequiresNamedAcknowledgement(t *testing.T) {
 	for _, test := range []struct {
-		name string
+		name         string
 		acknowledged []string
 	}{
 		{name: "nil"},
@@ -221,8 +221,8 @@ func TestPurgeUninspectedStoreRequiresNamedAcknowledgement(t *testing.T) {
 
 type purgeErrorStore struct {
 	*purgeStore
-	count error
-	drop error
+	count  error
+	drop   error
 	copies error
 }
 
@@ -253,10 +253,10 @@ func TestPurgeStoreFailuresKeepCausesAndCannotBeAcknowledged(t *testing.T) {
 	typed := errs.Wrap(typedCause, errs.Unavailable, "tenancy.store.unavailable")
 	copies := &purgePrivateFailure{detail: "private retained-copy cause"}
 	for _, test := range []struct {
-		name string
+		name                string
 		count, drop, copies error
-		unchanged *errs.Error
-		causes []error
+		unchanged           *errs.Error
+		causes              []error
 	}{
 		{name: "plain count", count: plain, causes: []error{plain}},
 		{name: "typed count", count: typed, unchanged: typed, causes: []error{typed, typedCause}},

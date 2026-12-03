@@ -21,7 +21,9 @@ func TestTransferRegisteredHandlerPersistsOwnerJournalAndReturnsNil(t *testing.T
 	handle := registeredTransfer(t, r)
 	payload := usecases.TransferPayload{Tenant: 7, Connection: "isolated", From: "shared"}
 	for range 2 {
-		if err := handle(transferActor(t), payload); err != nil { t.Fatalf("successful transfer returned %v (%T)", err, err) }
+		if err := handle(transferActor(t), payload); err != nil {
+			t.Fatalf("successful transfer returned %v (%T)", err, err)
+		}
 	}
 	state := transferState(t, journal)
 	if state.Status != domain.StatusActive || state.Connection != "isolated" || state.PendingConnection != "" || state.CleanupConnection != "" || state.Version != 2 || !slices.Equal(journal.writes, []string{"start", "cutover", "clear"}) {
@@ -45,17 +47,27 @@ func TestTransferJournalWriteFailuresReturnCauseAndRetainActualState(t *testing.
 			journal.fail[name] = wrapped
 			err := registeredTransfer(t, r)(transferActor(t), usecases.TransferPayload{Tenant: 7, Connection: "isolated", From: "shared"})
 			var typed *errs.Error
-			if !errors.As(err, &typed) || !errors.Is(err, wrapped) || !errors.Is(err, cause) || strings.Contains(err.Error(), "private") { t.Fatalf("journal write failure was lost or leaked: %v", err) }
+			if !errors.As(err, &typed) || !errors.Is(err, wrapped) || !errors.Is(err, cause) || strings.Contains(err.Error(), "private") {
+				t.Fatalf("journal write failure was lost or leaked: %v", err)
+			}
 			state := transferState(t, journal)
 			switch name {
 			case "start":
-				if state.Status != domain.StatusActive || state.Connection != "shared" || state.PendingConnection != "" || state.CleanupConnection != "" || state.Version != 1 || storage.copies != 0 || storage.cleanups != 0 { t.Fatalf("failed start changed storage: %+v, %+v", state, storage) }
+				if state.Status != domain.StatusActive || state.Connection != "shared" || state.PendingConnection != "" || state.CleanupConnection != "" || state.Version != 1 || storage.copies != 0 || storage.cleanups != 0 {
+					t.Fatalf("failed start changed storage: %+v, %+v", state, storage)
+				}
 			case "cutover":
-				if state.Status != domain.StatusMoving || state.Connection != "shared" || state.PendingConnection != "isolated" || state.CleanupConnection != "" || state.Version != 1 || storage.copies != 1 || storage.cleanups != 0 || !slices.Equal(storage.rows["shared"][7], []int{11, 12, 13}) { t.Fatalf("failed cutover lost source or retry state: %+v, %+v", state, storage) }
+				if state.Status != domain.StatusMoving || state.Connection != "shared" || state.PendingConnection != "isolated" || state.CleanupConnection != "" || state.Version != 1 || storage.copies != 1 || storage.cleanups != 0 || !slices.Equal(storage.rows["shared"][7], []int{11, 12, 13}) {
+					t.Fatalf("failed cutover lost source or retry state: %+v, %+v", state, storage)
+				}
 			case "clear":
-				if state.Status != domain.StatusActive || state.Connection != "isolated" || state.PendingConnection != "" || state.CleanupConnection != "shared" || state.Version != 2 || storage.copies != 1 || storage.cleanups != 1 || !slices.Equal(storage.rows["isolated"][7], []int{11, 12, 13}) { t.Fatalf("failed cleanup record lost completed destination or retry marker: %+v, %+v", state, storage) }
+				if state.Status != domain.StatusActive || state.Connection != "isolated" || state.PendingConnection != "" || state.CleanupConnection != "shared" || state.Version != 2 || storage.copies != 1 || storage.cleanups != 1 || !slices.Equal(storage.rows["isolated"][7], []int{11, 12, 13}) {
+					t.Fatalf("failed cleanup record lost completed destination or retry marker: %+v, %+v", state, storage)
+				}
 			}
-			if locks.held != 0 { t.Fatal("failed journal write retained the exclusive lock") }
+			if locks.held != 0 {
+				t.Fatal("failed journal write retained the exclusive lock")
+			}
 			assertTransferNeighbour(t, journal, storage)
 		})
 	}
@@ -69,13 +81,21 @@ func TestTransferCopyFailureResumesWithoutCrossingTenant(t *testing.T) {
 	storage.copyErr = errors.New("private interrupted copy")
 	handle := registeredTransfer(t, r)
 	payload := usecases.TransferPayload{Tenant: 7, Connection: "isolated", From: "shared"}
-	if err := handle(transferActor(t), payload); !errors.Is(err, storage.copyErr) || strings.Contains(err.Error(), "private") { t.Fatalf("copy failure was lost or leaked: %v", err) }
+	if err := handle(transferActor(t), payload); !errors.Is(err, storage.copyErr) || strings.Contains(err.Error(), "private") {
+		t.Fatalf("copy failure was lost or leaked: %v", err)
+	}
 	state := transferState(t, journal)
-	if state.Status != domain.StatusMoving || state.Connection != "shared" || state.PendingConnection != "isolated" || storage.cleanups != 0 || !slices.Equal(storage.rows["shared"][7], []int{11, 12, 13}) || locks.held != 0 { t.Fatalf("copy failure lost source or retry state: %+v, %+v", state, storage) }
+	if state.Status != domain.StatusMoving || state.Connection != "shared" || state.PendingConnection != "isolated" || storage.cleanups != 0 || !slices.Equal(storage.rows["shared"][7], []int{11, 12, 13}) || locks.held != 0 {
+		t.Fatalf("copy failure lost source or retry state: %+v, %+v", state, storage)
+	}
 	storage.copyErr = nil
-	if err := handle(transferActor(t), payload); err != nil { t.Fatal(err) }
+	if err := handle(transferActor(t), payload); err != nil {
+		t.Fatal(err)
+	}
 	state = transferState(t, journal)
-	if state.Status != domain.StatusActive || state.Connection != "isolated" || state.PendingConnection != "" || state.CleanupConnection != "" || state.Version != 2 || !slices.Equal(storage.resumes, []bool{false, true}) || !slices.Equal(journal.writes, []string{"start", "cutover", "clear"}) { t.Fatalf("resume repeated or lost journal work: %+v, %+v", state, storage) }
+	if state.Status != domain.StatusActive || state.Connection != "isolated" || state.PendingConnection != "" || state.CleanupConnection != "" || state.Version != 2 || !slices.Equal(storage.resumes, []bool{false, true}) || !slices.Equal(journal.writes, []string{"start", "cutover", "clear"}) {
+		t.Fatalf("resume repeated or lost journal work: %+v, %+v", state, storage)
+	}
 	assertTransferNeighbour(t, journal, storage)
 }
 
@@ -89,6 +109,8 @@ func TestTransferCancellationDuringCopyKeepsCauseAndSource(t *testing.T) {
 	storage.copyHook = func(ctx context.Context) error { cancel(); return ctx.Err() }
 	err := registeredTransfer(t, r)(ctx, usecases.TransferPayload{Tenant: 7, Connection: "isolated", From: "shared"})
 	state := transferState(t, journal)
-	if !errors.Is(err, context.Canceled) || errs.KindOf(err) != errs.Timeout || state.Status != domain.StatusMoving || state.Connection != "shared" || state.PendingConnection != "isolated" || storage.cleanups != 0 || locks.held != 0 { t.Fatalf("cancelled copy lost its cause or source: %v, %+v", err, state) }
+	if !errors.Is(err, context.Canceled) || errs.KindOf(err) != errs.Timeout || state.Status != domain.StatusMoving || state.Connection != "shared" || state.PendingConnection != "isolated" || storage.cleanups != 0 || locks.held != 0 {
+		t.Fatalf("cancelled copy lost its cause or source: %v, %+v", err, state)
+	}
 	assertTransferNeighbour(t, journal, storage)
 }

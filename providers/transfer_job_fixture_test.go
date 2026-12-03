@@ -63,7 +63,7 @@ func registeredTransfer(t *testing.T, r *module.Registry) func(context.Context, 
 type transferGrants struct {
 	allow bool
 	calls int
-	err error
+	err   error
 }
 
 func (g *transferGrants) Allows(ctx context.Context, actor uint, permission string) (bool, error) {
@@ -74,8 +74,8 @@ func (g *transferGrants) Allows(ctx context.Context, actor uint, permission stri
 type transferLog struct{ contractslog.Log }
 
 func (l *transferLog) WithContext(context.Context) contractslog.Log { return l }
-func (*transferLog) Warningf(string, ...any) {}
-func (*transferLog) Errorf(string, ...any) {}
+func (*transferLog) Warningf(string, ...any)                        {}
+func (*transferLog) Errorf(string, ...any)                          {}
 
 // This explicit test identity isolates the admitted handler and owner journal.
 // The held restored-actor diagnostic uses the installed CurrentIdentity and

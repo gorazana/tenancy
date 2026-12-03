@@ -73,7 +73,7 @@ func TestPurgeContract(t *testing.T) {
 // they do not replace its row deletion, scope or table-order behavior.
 type purgeContractLocks struct {
 	inner *purgeLocks
-	held map[string]bool
+	held  map[string]bool
 }
 
 func (l *purgeContractLocks) Acquire(ctx context.Context, key string, exclusive bool) (context.Context, func(), error) {
@@ -91,8 +91,8 @@ func (l *purgeContractLocks) Acquire(ctx context.Context, key string, exclusive 
 type purgeContractStorage struct {
 	*purgeStore
 	uninspected []string
-	failed error
-	writes int
+	failed      error
+	writes      int
 }
 
 func (s *purgeContractStorage) Engine(connection string) (string, error) {

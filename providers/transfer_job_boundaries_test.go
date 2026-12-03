@@ -22,10 +22,17 @@ func TestTransferHandlerUsesItsApplicationsGateAndDatabase(t *testing.T) {
 	journal, storage, _, databases := transferStorageFixture(t)
 	first.Instance(DatabasesBinding, databases)
 	secondReads := 0
-	second.Bind(DatabasesBinding, func(contractsfoundation.Application) (any, error) { secondReads++; return nil, errors.New("private other application") })
+	second.Bind(DatabasesBinding, func(contractsfoundation.Application) (any, error) {
+		secondReads++
+		return nil, errors.New("private other application")
+	})
 	payload := usecases.TransferPayload{Tenant: 7, Connection: "isolated", From: "shared"}
-	if err := registeredTransfer(t, firstRegistry)(transferActor(t), payload); err != nil { t.Fatal(err) }
-	if err := registeredTransfer(t, secondRegistry)(transferActor(t), payload); errs.KindOf(err) != errs.Forbidden { t.Fatalf("another application's grants were adopted: %v", err) }
+	if err := registeredTransfer(t, firstRegistry)(transferActor(t), payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := registeredTransfer(t, secondRegistry)(transferActor(t), payload); errs.KindOf(err) != errs.Forbidden {
+		t.Fatalf("another application's grants were adopted: %v", err)
+	}
 	if firstGrants.calls != 1 || secondGrants.calls != 1 || secondReads != 0 || storage.copies != 1 || transferState(t, journal).Connection != "isolated" {
 		t.Fatalf("handler crossed application dependencies: first=%d second=%d resolutions=%d copies=%d", firstGrants.calls, secondGrants.calls, secondReads, storage.copies)
 	}

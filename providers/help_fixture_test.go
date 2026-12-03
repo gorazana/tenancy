@@ -40,7 +40,7 @@ type helpRouter struct {
 func (r *helpRouter) GetRoutes() []contractshttp.Info { return r.infos }
 
 type helpFixture struct {
-	app foundation.Application
+	app      foundation.Application
 	registry *module.Registry
 }
 
@@ -87,30 +87,32 @@ func newHelpFixture(t *testing.T) helpFixture {
 
 type helpIdentity struct{}
 
-func (helpIdentity) UserID(ctx context.Context) (uint, error) { return uint(scope.From(ctx).Actor.ID), nil }
+func (helpIdentity) UserID(ctx context.Context) (uint, error) {
+	return uint(scope.From(ctx).Actor.ID), nil
+}
 
-type helpActors struct { contracts.WorkspaceActors }
+type helpActors struct{ contracts.WorkspaceActors }
 
 func (helpActors) Find(_ context.Context, id uint) (*contracts.WorkspaceActor, error) {
 	return &contracts.WorkspaceActor{ID: id, Name: "Reader"}, nil
 }
 
-type helpPreferences struct { contracts.WorkspacePreferences }
+type helpPreferences struct{ contracts.WorkspacePreferences }
 
 func (helpPreferences) Pins(context.Context, uint) ([]string, error) { return nil, nil }
 func (helpPreferences) Settings(context.Context, uint) (domain.WorkspaceSettings, error) {
 	return domain.DefaultWorkspaceSettings(), nil
 }
 
-type helpTranslator struct { contracts.Translator }
+type helpTranslator struct{ contracts.Translator }
 
 func (helpTranslator) Text(_ context.Context, key string, _ map[string]any) string { return key }
 
-type helpLog struct { contractslog.Log }
+type helpLog struct{ contractslog.Log }
 
 func (l *helpLog) WithContext(context.Context) contractslog.Log { return l }
-func (*helpLog) Warningf(string, ...any) {}
-func (*helpLog) Errorf(string, ...any) {}
+func (*helpLog) Warningf(string, ...any)                        {}
+func (*helpLog) Errorf(string, ...any)                          {}
 
 // Each grant belongs to the trusted tenant and actor passed through the real
 // Core Gate registration. No detached Help actor or audience is constructed.
@@ -150,44 +152,48 @@ func (f helpFixture) controller(t *testing.T, grants helpGrants, before func(con
 	return corecontrollers.NewWorkspaceController(f.app, service)
 }
 
-type helpRequest struct { contractshttp.ContextRequest }
+type helpRequest struct{ contractshttp.ContextRequest }
 
-func (helpRequest) Method() string { return "GET" }
-func (helpRequest) Path() string { return "/help" }
-func (helpRequest) HasSession() bool { return false }
+func (helpRequest) Method() string                  { return "GET" }
+func (helpRequest) Path() string                    { return "/help" }
+func (helpRequest) HasSession() bool                { return false }
 func (helpRequest) Cookie(string, ...string) string { return "" }
 func (helpRequest) Header(name string, _ ...string) string {
-	if name == "Accept" { return "application/json" }
+	if name == "Accept" {
+		return "application/json"
+	}
 	return ""
 }
 
 type helpContextBase = contractshttp.Context
 type helpContext struct {
 	helpContextBase
-	base context.Context
+	base     context.Context
 	response *helpResponse
 }
 
-func (c helpContext) Deadline() (time.Time, bool) { return c.base.Deadline() }
-func (c helpContext) Done() <-chan struct{} { return c.base.Done() }
-func (c helpContext) Err() error { return c.base.Err() }
-func (c helpContext) Value(key any) any { return c.base.Value(key) }
-func (c helpContext) Request() contractshttp.ContextRequest { return helpRequest{} }
+func (c helpContext) Deadline() (time.Time, bool)             { return c.base.Deadline() }
+func (c helpContext) Done() <-chan struct{}                   { return c.base.Done() }
+func (c helpContext) Err() error                              { return c.base.Err() }
+func (c helpContext) Value(key any) any                       { return c.base.Value(key) }
+func (c helpContext) Request() contractshttp.ContextRequest   { return helpRequest{} }
 func (c helpContext) Response() contractshttp.ContextResponse { return c.response }
 
 type helpResponse struct {
 	contractshttp.ContextResponse
-	status int
+	status  int
 	headers map[string]string
-	body []byte
+	body    []byte
 }
 
 type helpReply struct{}
 
 func (helpReply) Render() error { return nil }
-func (helpReply) Abort() error { return nil }
+func (helpReply) Abort() error  { return nil }
 func (r *helpResponse) Header(key, value string) contractshttp.ContextResponse {
-	if r.headers == nil { r.headers = map[string]string{} }
+	if r.headers == nil {
+		r.headers = map[string]string{}
+	}
 	r.headers[key] = value
 	return r
 }
@@ -229,8 +235,12 @@ func (r *helpResponse) keys(t *testing.T) []string {
 		t.Fatalf("Help returned %d: %s", r.status, r.body)
 	}
 	var props corehttp.WorkspaceHelpProps
-	if err := json.Unmarshal(r.body, &props); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal(r.body, &props); err != nil {
+		t.Fatal(err)
+	}
 	keys := make([]string, 0, len(props.Items))
-	for _, item := range props.Items { keys = append(keys, item.Key) }
+	for _, item := range props.Items {
+		keys = append(keys, item.Key)
+	}
 	return keys
 }
