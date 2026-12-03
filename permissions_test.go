@@ -19,7 +19,7 @@ func TestPermissionCatalogueKeepsInstallationGrants(t *testing.T) {
 	var names []string
 	for _, declaration := range declarations {
 		names = append(names, declaration.Name)
-		if !declaration.Installation || declaration.Label == "" {
+		if declaration.Available != security.InstallationOnly || declaration.Label == "" {
 			t.Errorf("installation grant lost its scope or label: %#v", declaration)
 		}
 	}

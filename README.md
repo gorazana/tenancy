@@ -502,12 +502,15 @@ table in the same database as the shared store cannot be reached.
 
 ### Tenant permission catalogues
 
-Every module registers its tenant catalogue from its provider's `Register`
-with `module.TenantPermissions(owner, defs...)`. Core validates that names
-have three segments, belong to the registering module and never use a
-`platform_` resource. Tenancy installs every registered catalogue through the
-optional Core `TenantPermissionInstaller` port (`security.tenant_permissions`),
-in the tenant's store and under its operation lock:
+Every module contributes its catalogue from its provider's `Register` with
+`security.Declarations.Add(module.For(app, owner), declarations...)`.
+The tenant catalogue includes declarations whose `Available` is
+`security.TenantOnly` (the default) or `security.Everywhere`; it excludes
+`security.InstallationOnly`. Names have three segments and belong to the
+registering module. Tenancy installs the registered tenant catalogue through
+the optional Core `TenantPermissionInstaller` port
+(`security.tenant_permissions`), in the tenant's store and under its
+operation lock:
 
 - when a tenant is created, by every path (`/admin/tenants`,
   `POST /api/admin/tenants`, `tenant:create`), after its store is migrated;
@@ -1121,8 +1124,8 @@ the catalogues are installed.
 | `tenancy.tiers.update` | Update tiers |
 | `tenancy.tiers.delete` | Delete unused tiers |
 
-Tenant permissions, registered with `module.TenantPermissions` and installed
-in each tenant:
+Tenant permissions, contributed to `security.Declarations` with the default
+`security.TenantOnly` availability and installed in each tenant:
 
 | Name | Meaning |
 | --- | --- |
