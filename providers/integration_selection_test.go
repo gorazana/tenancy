@@ -95,7 +95,8 @@ func TestOptionalProvidersFinalizeWithoutIntegrationBindings(t *testing.T) {
 					for _, name := range ports.Relationship().Bindings {
 						capabilities = append(capabilities, manifest.Capability{Capability: name, Version: manifest.APIVersion{Major: 1}})
 					}
-					registry := module.NewRegistry(integrationModule(t, "tenancy", nil, requirements, tc.provider), integrationModule(t, "ports", capabilities, nil, ports))
+					core := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"core","package":%q,"version":%q,"core":%q,"title":"Core","summary":"Integration fixture"}`, manifest.CorePackage, module.CoreVersion, "^"+module.CoreVersion)))
+					registry := module.NewRegistry(core, integrationModule(t, "tenancy", nil, requirements, tc.provider), integrationModule(t, "ports", capabilities, nil, ports))
 					module.Bind(app, registry)
 					selected := registry.Providers(cfg)
 					if err := registry.Err(); err != nil {
