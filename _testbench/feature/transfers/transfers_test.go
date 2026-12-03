@@ -7,14 +7,16 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"app/tests/packages/tenancy/feature/fixture"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
+	corejobs "github.com/gorazana/core/jobs"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/tenancy/http/controllers"
 	"github.com/gorazana/tenancy/providers"
@@ -145,24 +147,25 @@ func TestMoveStartedFromThePageDispatchesRegisteredJob(t *testing.T) {
 
 	// Invoke the actual registered handler with a fresh execution context,
 	// after both HTTP requests have finished.
-	types, err := module.Current().JobTypeList()
-	if err != nil {
-		t.Fatal(err)
+	registry, err := module.Of(app)
+	if err != nil { t.Fatal(err) }
+	definition, found := corejobs.Jobs.Get(registry, usecases.TransferJob)
+	if !found || definition.Name != usecases.TransferJob || definition.Timeout != 6*time.Hour || definition.MaxAttempts != 3 || definition.Backoff != time.Minute || !definition.Unique {
+		t.Fatal("tenancy.database_transfer lost its execution policy")
 	}
-	index := slices.IndexFunc(types, func(job corecontracts.JobDefinition) bool { return job.Type == usecases.TransferJob })
-	if index < 0 || types[index].Tenant || types[index].Ability != "tenancy.databases.transfer" || types[index].Handle == nil {
-		t.Fatal("tenancy.database_transfer is not a permission-checked platform job")
-	}
-	run := &transferRun{dispatch: first}
-	if err := types[index].Handle(t.Context(), run); err != nil {
-		t.Fatal(err)
-	}
+	handle, typed := definition.Handle.(func(context.Context, usecases.TransferPayload) error)
+	if !typed { t.Fatalf("unexpected transfer handler: %T", definition.Handle) }
+	jobContext := scope.WithActor(t.Context(), scope.Actor{ID: scope.ActorID(operator), Kind: scope.User})
+	if err := handle(jobContext, payload); err != nil { t.Fatal(err) }
 	moved := connection()
 	if !strings.HasPrefix(moved, "tdb_") {
 		t.Fatalf("after the job the tenant uses %q", moved)
 	}
-	if run.stage != "moved" || run.facts["tenant"] != fmt.Sprint(tenant) || run.facts["connection"] != moved {
-		t.Fatalf("transfer progress = %q %v; connection = %q", run.stage, run.facts, moved)
+	// Completion is the existing owner journal, not a second Jobs progress row.
+	var status, pending, cleanup string
+	if err := pool.QueryRow("SELECT status, pending_connection, cleanup_connection FROM tenants WHERE id = ?", tenant).Scan(&status, &pending, &cleanup); err != nil { t.Fatal(err) }
+	if status != "active" || pending != "" || cleanup != "" {
+		t.Fatalf("incomplete transfer journal: status=%q pending=%q cleanup=%q connection=%q", status, pending, cleanup, moved)
 	}
 }
 
@@ -193,20 +196,4 @@ func (d *captureDispatcher) Dispatch(_ context.Context, request corecontracts.Jo
 	}
 	d.requests = append(d.requests, capturedDispatch{request: request, payload: payload, id: execution.id})
 	return execution.id, nil
-}
-
-type transferRun struct {
-	dispatch capturedDispatch
-	stage    string
-	facts    map[string]string
-}
-
-func (r *transferRun) ID() string                   { return r.dispatch.id }
-func (*transferRun) Attempt() int                   { return 1 }
-func (r *transferRun) RequestedBy() uint            { return r.dispatch.request.RequestedBy }
-func (r *transferRun) Payload(into any) error       { return json.Unmarshal(r.dispatch.payload, into) }
-func (*transferRun) Cancelled(context.Context) bool { return false }
-func (r *transferRun) Stage(_ context.Context, name string, facts map[string]string) error {
-	r.stage, r.facts = name, facts
-	return nil
 }
