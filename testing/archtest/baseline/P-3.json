@@ -1,0 +1,56 @@
+[
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with tenancy_: tenant_database_claims"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with tenancy_: tenant_databases"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with tenancy_: tenant_domains"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with tenancy_: tenant_landlord_access"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with tenancy_: tenant_profiles"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with tenancy_: tenant_restore_claims"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with tenancy_: tenant_tier_servers"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with tenancy_: tenant_tiers"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with tenancy_: tenants"
+  }
+]
