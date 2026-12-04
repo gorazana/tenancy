@@ -77,43 +77,12 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 	p.registerLifecycle(app)
 	registerSelfProfile(app)
 	app.Singleton(ManagerBinding, func(app foundation.Application) (any, error) {
-		migrations, err := module.Current().TenantMigrationList()
+		registry, err := module.Of(app)
 		if err != nil {
 			return nil, err
 		}
-		manager, err := storage.NewManager(coredatabase.SafeOrm(app.MakeOrm()), app.MakeSchema(), app.MakeConfig(), migrations)
+		manager, err := storage.NewManager(coredatabase.SafeOrm(app.MakeOrm()), app.MakeSchema(), app.MakeConfig(), registry)
 		if err != nil {
-			return nil, err
-		}
-		landlord, err := module.Current().LandlordTableList()
-		if err != nil {
-			return nil, err
-		}
-		if err := manager.DeclareLandlord(landlord...); err != nil {
-			return nil, err
-		}
-		// Removed modules' retained tables stay known (core/module
-		// RetiredTables): tenant ones are carried as stored, and landlord
-		// ones are never mistaken for unregistered tenant data.
-		retiredTenant, err := module.Current().RetiredTenantTables()
-		if err != nil {
-			return nil, err
-		}
-		if err := manager.DeclareRetired(retiredTenant...); err != nil {
-			return nil, err
-		}
-		purged, err := module.Current().PurgedTenantTables()
-		if err != nil {
-			return nil, err
-		}
-		if err := manager.DeclarePurged(purged...); err != nil {
-			return nil, err
-		}
-		retiredLandlord, err := module.Current().RetiredLandlordTables()
-		if err != nil {
-			return nil, err
-		}
-		if err := manager.DeclareLandlord(retiredLandlord...); err != nil {
 			return nil, err
 		}
 		// Isolated tenant databases are created at runtime; their connection

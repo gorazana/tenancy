@@ -431,7 +431,11 @@ func (m *Manager) carriedOn(ctx context.Context, q querier, c connection) ([]cor
 	if err != nil {
 		return nil, err
 	}
-	return append(slices.Clone(m.tables), retired...), nil
+	active, err := m.activeTables(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return append(active, retired...), nil
 }
 
 func (m *Manager) carried(ctx context.Context, c connection) ([]corecontracts.TenantTableDefinition, error) {

@@ -13,7 +13,7 @@ import (
 )
 
 type RestoreStorage interface {
-	SnapshotSchemas() []corecontracts.TenantTableDefinition
+	SnapshotSchemas(context.Context) ([]corecontracts.TenantTableDefinition, error)
 	Migrate(context.Context, string) error
 	Snapshot(context.Context, func(corecontracts.TenantSnapshotReader) error) error
 	ImportSnapshot(context.Context, uint, corecontracts.TenantRestoreSource, corecontracts.TenantRestoreMarker) error
@@ -38,11 +38,11 @@ type Restores struct {
 var restoreOperation = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var _ corecontracts.TenantRestores = Restores{}
 
-func (s Restores) Schemas(context.Context) ([]corecontracts.TenantTableDefinition, error) {
+func (s Restores) Schemas(ctx context.Context) ([]corecontracts.TenantTableDefinition, error) {
 	if s.Storage == nil {
 		return nil, errors.New("tenant restore storage is unavailable")
 	}
-	return s.Storage.SnapshotSchemas(), nil
+	return s.Storage.SnapshotSchemas(ctx)
 }
 func (s Restores) WithTarget(ctx context.Context, request corecontracts.TenantRestoreRequest, consume func(context.Context, corecontracts.TenantRestoreSession) error) error {
 	if kernelscope.From(ctx).Tenant != 0 {

@@ -269,7 +269,7 @@ func TestSnapshotAndRestoreCarryRetiredTables(t *testing.T) {
 	put(t, f.manager, 1, "shared", "notes", map[string]any{"id": 1, "value": "registered"})
 
 	// An archive must hold the registered tables; it may hold the retired ones.
-	if got, want := tableNames(f.manager.SnapshotSchemas()), []string{"notes", "restore_receipts", "old_lists (retired)", "old_items (retired)"}; !slices.Equal(got, want) {
+	if got, want := tableNames(fixtureSnapshotSchemas(t, f.manager)), []string{"notes", "restore_receipts", "old_lists (retired)", "old_items (retired)"}; !slices.Equal(got, want) {
 		t.Fatalf("restore schemas = %v, want %v", got, want)
 	}
 	source := archive(t, f.manager, 1, "shared")
@@ -443,7 +443,7 @@ func TestRestoreAcceptsAnArchiveWithPurgedTablesAndSkipsThem(t *testing.T) {
 	if err := after.manager.DeclarePurged("old_lists", "old_items"); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := tableNames(after.manager.SnapshotSchemas()), []string{"notes", "restore_receipts", "old_lists (retired)", "old_items (retired)"}; !slices.Equal(got, want) {
+	if got, want := tableNames(fixtureSnapshotSchemas(t, after.manager)), []string{"notes", "restore_receipts", "old_lists (retired)", "old_items (retired)"}; !slices.Equal(got, want) {
 		t.Fatalf("restore schemas = %v, want %v", got, want)
 	}
 	if err := after.manager.ImportSnapshot(target, 1, source, marker); err != nil {

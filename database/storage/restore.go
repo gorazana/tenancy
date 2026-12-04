@@ -24,8 +24,18 @@ import (
 // SnapshotSchemas lists the registered tables an archive must hold, in
 // registry order, then names the retired tables it may hold. A retired
 // table's columns are those the archive recorded when it was taken.
-func (m *Manager) SnapshotSchemas() []corecontracts.TenantTableDefinition {
-	schemas := (&snapshotReader{tables: m.tables}).Tables()
+func (m *Manager) SnapshotSchemas(ctx context.Context) ([]corecontracts.TenantTableDefinition, error) {
+	c, err := m.connection(m.shared)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.verifyRegistry(ctx, c); err != nil {
+		return nil, err
+	}
+	schemas, err := m.activeTables(ctx, c)
+	if err != nil {
+		return nil, err
+	}
 	for _, name := range m.retired {
 		schemas = append(schemas, corecontracts.TenantTableDefinition{Name: name, Retired: true})
 	}
@@ -33,13 +43,13 @@ func (m *Manager) SnapshotSchemas() []corecontracts.TenantTableDefinition {
 	for _, name := range m.purged {
 		schemas = append(schemas, corecontracts.TenantTableDefinition{Name: name, Retired: true, Purged: true})
 	}
-	return schemas
+	return schemas, nil
 }
 
 // restoreSchemas checks an archive's table list against this registry: every
 // registered table, in order and unchanged, plus any retired tables. It
 // returns the retired ones in declared order (parents first).
-func (m *Manager) restoreSchemas(schemas []corecontracts.TenantTableDefinition) ([]corecontracts.TenantTableDefinition, error) {
+func (m *Manager) restoreSchemas(active, schemas []corecontracts.TenantTableDefinition) ([]corecontracts.TenantTableDefinition, error) {
 	retired := map[string]corecontracts.TenantTableDefinition{}
 	skipped := map[string]bool{}
 	next := 0
@@ -65,16 +75,16 @@ func (m *Manager) restoreSchemas(schemas []corecontracts.TenantTableDefinition) 
 			retired[schema.Name] = table
 			continue
 		}
-		if next >= len(m.tables) {
+		if next >= len(active) {
 			return nil, errors.New("restore schema table set mismatch")
 		}
-		table := m.tables[next]
+		table := active[next]
 		if schema.Name != table.Name || !slices.Equal(schema.Columns, table.Columns) || !slices.Equal(schema.PrimaryKey, table.PrimaryKey) {
 			return nil, fmt.Errorf("restore schema mismatch for %s", table.Name)
 		}
 		next++
 	}
-	if next != len(m.tables) {
+	if next != len(active) {
 		return nil, errors.New("restore schema table set mismatch")
 	}
 	out := make([]corecontracts.TenantTableDefinition, 0, len(retired))
@@ -85,17 +95,20 @@ func (m *Manager) restoreSchemas(schemas []corecontracts.TenantTableDefinition) 
 	}
 	return out, nil
 }
-func (m *Manager) restoreMarker(marker corecontracts.TenantRestoreMarker) (corecontracts.TenantTableDefinition, error) {
-	table, ok := m.byName[marker.Table]
-	if !ok || marker.OperationID == "" || len(marker.OperationID) > 128 || !slices.Equal(table.Columns, []string{"tenant_id", "operation_id"}) || !slices.Equal(table.PrimaryKey, []string{"tenant_id", "operation_id"}) {
-		return table, errors.New("restore receipt must use a registered tenant operation marker table")
+func (m *Manager) restoreMarker(ctx context.Context, c connection, marker corecontracts.TenantRestoreMarker) error {
+	if m.byName[marker.Table] == "" || marker.OperationID == "" || len(marker.OperationID) > 128 {
+		return errors.New("restore receipt must use a registered tenant operation marker table")
 	}
-	return table, nil
+	table, err := m.activeTable(ctx, c, marker.Table)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(table.Columns, []string{"tenant_id", "operation_id"}) || !slices.Equal(table.PrimaryKey, []string{"tenant_id", "operation_id"}) {
+		return errors.New("restore receipt must use a registered tenant operation marker table")
+	}
+	return nil
 }
 func (m *Manager) RestoreReceipt(ctx context.Context, marker corecontracts.TenantRestoreMarker) (bool, error) {
-	if _, err := m.restoreMarker(marker); err != nil {
-		return false, err
-	}
 	scope := kernelscope.From(ctx)
 	store, selected := contracts.Store(ctx)
 	if scope.Tenant == 0 || !selected {
@@ -103,6 +116,9 @@ func (m *Manager) RestoreReceipt(ctx context.Context, marker corecontracts.Tenan
 	}
 	c, err := m.connection(store)
 	if err != nil {
+		return false, err
+	}
+	if err := m.restoreMarker(ctx, c, marker); err != nil {
 		return false, err
 	}
 	var exists bool
@@ -119,18 +135,22 @@ func (m *Manager) ImportSnapshot(ctx context.Context, sourceTenant uint, source 
 	if scope.Tenant == 0 || !selected || sourceTenant == 0 || source == nil {
 		return errors.New("restore requires trusted source and target tenants")
 	}
-	if _, err := m.restoreMarker(marker); err != nil {
-		return err
-	}
-	archived, err := m.restoreSchemas(source.Tables())
-	if err != nil {
-		return err
-	}
 	c, err := m.connection(store)
 	if err != nil {
 		return err
 	}
 	if err = m.verifyRegistry(ctx, c); err != nil {
+		return err
+	}
+	if err = m.restoreMarker(ctx, c, marker); err != nil {
+		return err
+	}
+	active, err := m.activeTables(ctx, c)
+	if err != nil {
+		return err
+	}
+	archived, err := m.restoreSchemas(active, source.Tables())
+	if err != nil {
 		return err
 	}
 	// Everything the target holds for this organisation is replaced: its
@@ -176,7 +196,7 @@ func (m *Manager) ImportSnapshot(ctx context.Context, sourceTenant uint, source 
 	// Retired tables travel as the archive recorded them. A target that
 	// lacks one receives a data-only copy, in this same transaction, when
 	// the archive has rows for it.
-	imports := slices.Clone(m.tables)
+	imports := slices.Clone(active)
 	for _, table := range archived {
 		held := slices.IndexFunc(target, func(t corecontracts.TenantTableDefinition) bool { return t.Name == table.Name })
 		if held >= 0 {

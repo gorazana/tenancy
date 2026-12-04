@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"os"
 	corecontracts "github.com/gorazana/core/contracts"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +55,7 @@ func TestPostgreSQLTenantStorage(t *testing.T) {
 		{Name: "identity_keys", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"id"}},
 		{Name: "descending_keys", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"id"}},
 	}
-	migration := corecontracts.TenantMigration{Signature: "postgres_tenant_tables", Tables: tables, Up: func(ctx context.Context, s schema.Schema) error {
+	migration := fixtureMigration{Signature: "postgres_tenant_tables", Tables: tables, Up: func(ctx context.Context, s schema.Schema) error {
 		c := connection{pool: pool, config: s.Orm().Config()}
 		queries := []string{
 			"CREATE TABLE IF NOT EXISTS " + c.table("notes") + " (tenant_id BIGINT NOT NULL,id BIGINT NOT NULL,value TEXT,PRIMARY KEY(tenant_id,id))",
@@ -73,7 +73,7 @@ func TestPostgreSQLTenantStorage(t *testing.T) {
 		}
 		return nil
 	}}
-	manager, err := NewManager(root, &testSchema{orm: root}, cfg, []corecontracts.TenantMigration{migration})
+	manager, err := NewManager(root, &testSchema{orm: root}, cfg, fixtureRegistry(t, []fixtureMigration{migration}))
 	if err != nil {
 		t.Fatal(err)
 	}

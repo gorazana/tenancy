@@ -107,7 +107,7 @@ func newProfileFixture(t *testing.T) profileFixture {
 	root := &profileORM{testORM: &testORM{pool: pool, configuration: database.Config{Driver: "SQLite", Database: sharedFile}}, config: cfg, built: map[string]*testORM{}}
 	root.built["shared"] = root.testORM
 	t.Cleanup(root.close)
-	manager, err := NewManager(coredatabase.SafeOrm(root), &testSchema{orm: root.testORM}, cfg, nil)
+	manager, err := NewManager(coredatabase.SafeOrm(root), &testSchema{orm: root.testORM}, cfg, fixtureRegistry(t, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
