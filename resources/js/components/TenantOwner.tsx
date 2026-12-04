@@ -79,7 +79,6 @@ export function OwnerSection({ page: p }: { page: TenantPage }) {
         </>
       ) : (
         <RecordForm
-          data-ui-guide="tenancy.owner.save"
           action={invite ? `${p.path}/owner/invitation` : `${p.path}/owner`}
           label={t(invite ? 'tenancy.send_owner_invitation' : 'tenancy.create_owner')}
           glyph="add"

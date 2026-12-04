@@ -1,22 +1,22 @@
 package tenancymodule
 
-import "github.com/gorazana/core/contracts"
+import "github.com/gorazana/core/contracts/security"
 
 // Permissions declares the tenancy module catalogue.
-func Permissions() []contracts.PermissionDefinition {
-	return []contracts.PermissionDefinition{
-		{Name: "tenancy.tenants.delete", Module: "tenancy", Description: "Archive and restore tenant tenants"},
-		{Name: "tenancy.domains.delete", Module: "tenancy", Description: "Remove tenant domains"},
-		{Name: "tenancy.tiers.view", Module: "tenancy", Description: "View tenancy tiers"},
-		{Name: "tenancy.tiers.create", Module: "tenancy", Description: "Create tenancy tiers"},
-		{Name: "tenancy.tiers.update", Module: "tenancy", Description: "Update tenancy tiers"},
-		{Name: "tenancy.tiers.delete", Module: "tenancy", Description: "Delete unused tenancy tiers"},
-		{Name: "tenancy.tenants.view", Module: "tenancy", Description: "View and manage the tenant directory"},
-		{Name: "tenancy.tenants.create", Module: "tenancy", Description: "Create tenant tenants"},
-		{Name: "tenancy.tenants.update", Module: "tenancy", Description: "Suspend or reactivate tenant tenants"},
-		{Name: "tenancy.domains.create", Module: "tenancy", Description: "Assign tenant domains"},
-		{Name: "tenancy.members.create", Module: "tenancy", Description: "Assign users to tenants"},
-		{Name: "tenancy.databases.migrate", Module: "tenancy", Description: "Apply registered tenant database migrations"},
-		{Name: "tenancy.databases.transfer", Module: "tenancy", Description: "Transfer tenants between configured database connections"},
+func Permissions() []security.Permission {
+	return []security.Permission{
+		{Name: "tenancy.tenants.delete", Available: security.InstallationOnly, Label: "Archive and restore tenant tenants"},
+		{Name: "tenancy.domains.delete", Available: security.InstallationOnly, Label: "Remove tenant domains"},
+		{Name: "tenancy.tiers.view", Available: security.InstallationOnly, Label: "View tenancy tiers"},
+		{Name: "tenancy.tiers.create", Available: security.InstallationOnly, Label: "Create tenancy tiers"},
+		{Name: "tenancy.tiers.update", Available: security.InstallationOnly, Label: "Update tenancy tiers"},
+		{Name: "tenancy.tiers.delete", Available: security.InstallationOnly, Label: "Delete unused tenancy tiers"},
+		{Name: "tenancy.tenants.view", Available: security.InstallationOnly, Label: "View and manage the tenant directory"},
+		{Name: "tenancy.tenants.create", Available: security.InstallationOnly, Label: "Create tenant tenants"},
+		{Name: "tenancy.tenants.update", Available: security.InstallationOnly, Label: "Suspend or reactivate tenant tenants"},
+		{Name: "tenancy.domains.create", Available: security.InstallationOnly, Label: "Assign tenant domains"},
+		{Name: "tenancy.members.create", Available: security.InstallationOnly, Label: "Assign users to tenants"},
+		{Name: "tenancy.databases.migrate", Available: security.InstallationOnly, Label: "Apply registered tenant database migrations"},
+		{Name: "tenancy.databases.transfer", Available: security.InstallationOnly, Label: "Transfer tenants between configured database connections"},
 	}
 }

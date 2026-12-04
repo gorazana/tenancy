@@ -72,7 +72,7 @@ export default function Tenant(p: TenantPage) {
       : []),
   ]
   return (
-    <div data-ui-guide="tenancy.owner.tabs" className="ui-ws-page">
+    <div className="ui-ws-page">
       <PageHeader variant="record" title={p.name} kicker={<>{t('tenancy.tenant')}{' '}<code>{p.slug}</code></>}
         mark={p.logo_url ? (
             <img
@@ -134,7 +134,7 @@ export default function Tenant(p: TenantPage) {
               label: t('tenancy.operators'),
               value: (p.operators || []).length,
             },].map(f=>({term:<><Glyph name={f.glyph}/>{f.label}</>,value:f.value}))}/>}/>
-      <nav data-ui-guide="tenancy.domain.tabs" className="ui-record-nav" aria-label={t('tenancy.tenant_sections')}>
+      <nav className="ui-record-nav" aria-label={t('tenancy.tenant_sections')}>
         {p.tabs.map((t) => (
           <Link
             key={t.key}
@@ -309,7 +309,6 @@ export default function Tenant(p: TenantPage) {
               )}
               {p.can.add_domain && !p.busy && !p.archived && (
                 <RecordForm
-                  data-ui-guide="tenancy.domain.save"
                   action={`${p.path}/domains`}
                   label={t('tenancy.add_domain')}
                   glyph="add"

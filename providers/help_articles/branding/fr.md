@@ -10,10 +10,10 @@ Vérifiez le nom et le logo enregistrés sur la page de profil.
 
 ## Ensuite
 
-Cette tâche est terminée lorsque le profil possède un nom et un logo enregistrés. Le profil contient également les coordonnées et l’adresse facultatives.
+La page de profil affiche le nom et le logo enregistrés. Elle contient également les coordonnées et l’adresse facultatives.
 
 ## Problèmes courants
 
-Si la tâche reste incomplète, vérifiez qu’un logo a été enregistré. Si vous pouvez seulement consulter le profil, demandez à une personne autorisée à le modifier d’importer le logo. Adressez toute correction du nom à l’opérateur de la plateforme.
+Si le logo est absent, vérifiez qu’il a été enregistré. Si vous pouvez seulement consulter le profil, demandez à une personne autorisée à le modifier d’importer le logo. Adressez toute correction du nom à l’opérateur de la plateforme.
 
 [Ouvrir le profil](/settings/profile)

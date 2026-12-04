@@ -19,6 +19,8 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	sqlitedriver "github.com/ncruces/go-sqlite3/driver"
 	_ "github.com/ncruces/go-sqlite3/embed"
+
+	"github.com/gorazana/core/kernel/errs"
 )
 
 // openRetainedDatabase owns a connection that rejects data and schema writes.
@@ -196,7 +198,10 @@ func (e *retainedProblem) Unwrap() error { return e.cause }
 
 func retainedReason(reason string) error { return &retainedProblem{message: reason} }
 
-func retainedStoreError(name, operation string, err error) error {
+func retainedStoreError(name, operation string, err error) *errs.Error {
+	if err == nil {
+		return nil
+	}
 	if !connectionName.MatchString(name) {
 		name = "<invalid>"
 	}
@@ -217,5 +222,11 @@ func retainedStoreError(name, operation string, err error) error {
 	case errors.As(err, &postgres):
 		reason = "PostgreSQL metadata is unavailable (SQLSTATE " + postgres.Code + ")"
 	}
-	return &retainedProblem{message: fmt.Sprintf("connection %q: %s: %s", name, operation, reason), cause: err}
+	kind := errs.Unavailable
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		kind = errs.Timeout
+	}
+	result := errs.Wrap(err, kind, "tenancy.store.inspection_failed")
+	result.Message = fmt.Sprintf("connection %q: %s: %s", name, operation, reason)
+	return result
 }

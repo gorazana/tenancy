@@ -5,31 +5,32 @@ import (
 	"fmt"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/audit"
 )
 
 // AuditTypes are the events Tenancy records; the provider declares them.
-var AuditTypes = []corecontracts.AuditEventType{
-	{Type: "tenancy.tenant.created", Version: 1},
-	{Type: "tenancy.tenant.updated", Version: 1},
-	{Type: "tenancy.tenant.status_changed", Version: 1},
-	{Type: "tenancy.tenant.archived", Version: 1},
-	{Type: "tenancy.tenant.restored", Version: 1},
-	{Type: "tenancy.tenant.profile_saved", Version: 1},
-	{Type: "tenancy.tenant.logo_changed", Version: 1},
-	{Type: "tenancy.domain.added", Version: 1},
-	{Type: "tenancy.domain.removed", Version: 1},
-	{Type: "tenancy.domain.primary_changed", Version: 1},
-	{Type: "tenancy.member.added", Version: 1},
-	{Type: "tenancy.tier.saved", Version: 1},
-	{Type: "tenancy.tier.deleted", Version: 1},
-	{Type: "tenancy.database.migrated", Version: 1},
-	{Type: "tenancy.database.transferred", Version: 1},
-	{Type: "tenancy.resolution.failed", Version: 1},
+var AuditTypes = []audit.Type{
+	{Name: "tenancy.tenant.created", Version: 1},
+	{Name: "tenancy.tenant.updated", Version: 1},
+	{Name: "tenancy.tenant.status_changed", Version: 1},
+	{Name: "tenancy.tenant.archived", Version: 1},
+	{Name: "tenancy.tenant.restored", Version: 1},
+	{Name: "tenancy.tenant.profile_saved", Version: 1},
+	{Name: "tenancy.tenant.logo_changed", Version: 1},
+	{Name: "tenancy.domain.added", Version: 1},
+	{Name: "tenancy.domain.removed", Version: 1},
+	{Name: "tenancy.domain.primary_changed", Version: 1},
+	{Name: "tenancy.member.added", Version: 1},
+	{Name: "tenancy.tier.saved", Version: 1},
+	{Name: "tenancy.tier.deleted", Version: 1},
+	{Name: "tenancy.database.migrated", Version: 1},
+	{Name: "tenancy.database.transferred", Version: 1},
+	{Name: "tenancy.resolution.failed", Version: 1},
 	// PWD-01: the owner was created, or given a new temporary password, by an
 	// operator. The password itself is never recorded.
-	{Type: "tenancy.owner.provisioned", Version: 1},
-	{Type: "tenancy.owner.password_reset", Version: 1},
-	{Type: "tenancy.owner.invitation_requested", Version: 1},
+	{Name: "tenancy.owner.provisioned", Version: 1},
+	{Name: "tenancy.owner.password_reset", Version: 1},
+	{Name: "tenancy.owner.invitation_requested", Version: 1},
 }
 
 // Recorder records Tenancy events; its zero value records nothing.

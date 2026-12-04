@@ -2,14 +2,21 @@
 
 Standalone Go package `github.com/gorazana/tenancy`, extracted from
 `elcomware/enterprise-starter` main at `d1e7d9d1d755615f44a76e916f890f6414802610`.
-The module key remains `tenancy`; the package version is `0.4.0`.
-This release targets the Core 0.7 runtime line (`core: ^0.7`). Application
-installation requires a Gorazana CLI compatible with that runtime line.
+The module key remains `tenancy`; this branch prepares package version `0.5.0`.
+It targets the Core 0.8 runtime line (`core: ^0.8.0`) with schema-2 metadata.
+Application installation requires a Gorazana CLI compatible with that runtime line.
 
-The coordinated Core `v0.7.0` and Tenancy `v0.4.0` release is being prepared.
-For release verification, `go.mod` currently pins the public Core candidate
-`v0.6.3-0.20261202081911-c8146c6dbc63` without a local replacement. Use the
-coordinated release candidates for integration until the stable tags are available.
+Core `v0.8.0` and Tenancy `v0.5.0` form a planned coordinated next-minor release.
+The source checkpoint keeps the existing `go.mod` dependency pin until the
+coherent Core candidate is available. Release verification must use that candidate
+and complete the coordinated generated-application gates before stable tags.
+
+`TenancyReadSourcesProvider` and `TenancyDocumentVocabularyProvider` declare
+their optional registry requirements through `module.Integration.Integrates`.
+`Registry.Providers` omits the whole provider when its registry capability has
+no selected provider. Once selected, a missing or broken registry refuses boot
+with `tenancy.integration.unavailable`; the original error remains available
+through `errors.Is` and `errors.As`, without appearing in public error text.
 
 The following guide describes the module inside a consuming application.
 Run application commands such as `go run . artisan ...` from that application's
@@ -324,7 +331,7 @@ one tenant, or with `tenant:migrate` for all.
   creates `tenant_landlord_access` directly; no membership table is renamed.
   These signatures target a fresh schema: reset a development database that
   predates the current module names.
-- Tenant tables are registered with `module.TenantMigrations` and run by
+- Tenant tables are declared in `storage.scoped`, with migrations registered through `database.ScopedMigrations` and run by
   `tenant:migrate`. Tenancy itself declares no tenant tables. The tenant
   registry combines the tables of every active module (provider-owned tenant tables,
   workspace preferences, settings and so on) in dependency order. Only
@@ -452,8 +459,10 @@ before re-adding the module there.
 
 ### Module purge
 
-Tenancy binds `core/contracts.TenantModulePurges`
-(`tenancy.module_purges`), the organisation side of `module:purge`. Only
+Tenancy binds `core/contracts/tenancy.StorePurges` as `tenancy.purges`,
+the scoped-store side of `module:purge`. Its `StorePurge` request names the
+module, scoped tables and migration signatures. The caller receives the
+trusted `scope.TenantID` in each cleanup callback. Only
 tables the storage manager knows as tenant data can be named: a registered
 table (an installed module) or a retired one. A landlord or framework
 table in the same database as the shared store cannot be reached.
@@ -466,6 +475,12 @@ table in the same database as the shared store cannot be reached.
 - An organisation with a database move or a restore in flight is reported
   as blocked and left untouched, as is its store. Finish the move with
   `tenant:transfer` and run the purge again.
+- A runtime failure is reported separately in `PurgedTenant.Failed`; it
+  keeps that organisation's rows and protects its stores, including empty
+  ones. Other organisations continue and a later run can finish. Classified
+  errors keep their identity and code. Other tenant/store errors receive
+  `tenancy.purge.tenant_failed` or `tenancy.purge.store_failed`; their private
+  causes remain reachable through `errors.Is` and `errors.As`.
 - The stores are the shared store, each purged organisation's current
   store, every database recorded in `tenant_databases`, and every other
   static profile on the shared store's engine that holds one of the
@@ -475,22 +490,27 @@ table in the same database as the shared store cannot be reached.
   accepted move destination, so it can hold tables organisations left
   behind. One that cannot be opened is reported
   as uninspected and keeps the purge incomplete unless the caller names it
-  in `AcceptUninspected`. The engine is read from the profile's
-  `diagnostic_driver`.
-- Afterwards each of those stores is checked under its migration lock: when
-  none of the module's tables holds a row of any organisation, they are
+  in `StorePurge.AcceptUninspected`. Every uninspected name requires its
+  own acknowledgement; an empty list acknowledges nothing. A store that
+  opened and then failed is reported in `PurgedStore.Failed` and cannot be
+  acknowledged. The engine is read from the profile's `diagnostic_driver`.
+- Afterwards each unprotected store is checked under its migration lock:
+  when none of the module's tables holds a row of any organisation, they are
   dropped together with their `tenant_migrations` rows and data-only copy
   records. Otherwise nothing is dropped there, so a shared table goes only
   after its last organisation.
 
 ### Tenant permission catalogues
 
-Every module registers its tenant catalogue from its provider's `Register`
-with `module.TenantPermissions(owner, defs...)`. Core validates that names
-have three segments, belong to the registering module and never use a
-`platform_` resource. Tenancy installs every registered catalogue through the
-optional Core `TenantPermissionInstaller` port (`security.tenant_permissions`),
-in the tenant's store and under its operation lock:
+Every module contributes its catalogue from its provider's `Register` with
+`security.Declarations.Add(module.For(app, owner), declarations...)`.
+The tenant catalogue includes declarations whose `Available` is
+`security.TenantOnly` (the default) or `security.Everywhere`; it excludes
+`security.InstallationOnly`. Names have three segments and belong to the
+registering module. Tenancy installs the registered tenant catalogue through
+the optional Core `TenantPermissionInstaller` port
+(`security.tenant_permissions`), in the tenant's store and under its
+operation lock:
 
 - when a tenant is created, by every path (`/admin/tenants`,
   `POST /api/admin/tenants`, `tenant:create`), after its store is migrated;
@@ -658,20 +678,28 @@ platform realm of `WorkspaceLayout` and without a repeated realm badge.
 Pages use typed `http/props` props. There are no Go page templates, module
 view loader or router rebuild.
 
-### Guided Help
+### Help articles
 
-The provider registers the Help guides `tenancy.create_tenant`,
-`tenancy.domain`, `tenancy.tier`, `tenancy.owner` and `tenancy.branding`.
-English and French articles live in `providers/help_articles`; literal guide
-anchors stay on the real controls. Completion reads stored data (or an
-explicit core capability) after immutable actor, scope and ability checks; guide clicks
-never complete a task.
+The provider contributes the content items `tenancy.create_tenant`,
+`tenancy.domain`, `tenancy.tier`, `tenancy.owner` and `tenancy.branding` through
+`ui.Help`. English and French articles live in `providers/help_articles`.
 
-The branding guide reviews the saved tenant name and logo at
-`/settings/profile` under `tenancy.profile.view`. Its `tenancy.branding.review`
-anchor wraps that page's heading and needs only view permission. Completion
-rechecks the same ability before reading whether the current tenant has a
-name and logo.
+Each item follows its destination page's current permission:
+
+| Item | Destination | Permission |
+| --- | --- | --- |
+| `tenancy.create_tenant` | `tenancy.tenants.create` | `tenancy.tenants.create` |
+| `tenancy.domain`, `tenancy.owner` | `tenancy.tenants.index` | `tenancy.tenants.view` |
+| `tenancy.tier` | `tenancy.tiers.index` | `tenancy.tiers.view` |
+| `tenancy.branding` | `tenancy.profile.show` | `tenancy.profile.view` |
+
+The branding article keeps its `/settings/profile` destination and the
+current tenant's profile permission. Core checks the destination's
+`pipeline.RouteRule` for the current request, including the application's Gate
+hooks and current grants.
+
+The coordinated step-5 release removes Help completion tasks and guided
+steps. The managed-space page keeps its separate business readiness checklist.
 
 ## Operations
 
@@ -1096,8 +1124,8 @@ the catalogues are installed.
 | `tenancy.tiers.update` | Update tiers |
 | `tenancy.tiers.delete` | Delete unused tiers |
 
-Tenant permissions, registered with `module.TenantPermissions` and installed
-in each tenant:
+Tenant permissions, contributed to `security.Declarations` with the default
+`security.TenantOnly` availability and installed in each tenant:
 
 | Name | Meaning |
 | --- | --- |
@@ -1201,31 +1229,28 @@ Pool, lock and PgBouncer details are in
 ### Add tenant data in another module
 
 Keep the migration factory in the owning module and register its result from
-the provider's `Register` with `module.TenantMigrations(owner, phase,
-items...)`, after its dependencies, in the right `core/module` phase.
+the provider's `Register` through its owner registrar. Declare table names in the
+module's schema-2 manifest `storage.scoped`, parents before children. For the module key
+`records`, the example declares `records_items`. Migrations
+run in module dependency and contribution order.
 
 ```go
 import (
 	"context"
 
 	"github.com/goravel/framework/contracts/database/schema"
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/database"
 )
 
 // In your module's database/migrations/tenant package.
-func CreateRecordTables() corecontracts.TenantMigration {
-	return corecontracts.TenantMigration{
+func CreateRecordTables() database.ScopedMigration {
+	return database.ScopedMigration{
 		Signature: "20261109000000_create_records",
-		Tables: []corecontracts.TenantTableDefinition{{
-			Name:       "records",
-			Columns:    []string{"tenant_id", "id", "name"},
-			PrimaryKey: []string{"tenant_id", "id"},
-		}},
 		Up: func(_ context.Context, target schema.Schema) error {
-			if target.HasTable("records") {
+			if target.HasTable("records_items") {
 				return nil
 			}
-			return target.Create("records", func(table schema.Blueprint) {
+			return target.Create("records_items", func(table schema.Blueprint) {
 				table.UnsignedBigInteger("tenant_id")
 				table.UnsignedBigInteger("id")
 				table.String("name", 200)
@@ -1238,18 +1263,19 @@ func CreateRecordTables() corecontracts.TenantMigration {
 
 ```go
 // In the provider's Register. The owner is your own module key.
-module.TenantMigrations("<your-module>", module.FeatureMigrations, tenantmigrations.CreateRecordTables())
+database.ScopedMigrations.Add(registrar, tenantmigrations.CreateRecordTables())
 ```
 
 Rules:
 
-- Declare each table once, with every stored column and the exact
-  primary-key order. Keep the manifest in step when later migrations alter a
-  table. Missing tables, columns or primary keys stop migration and transfer
-  instead of silently leaving data behind.
+- Declare each table name once in the manifest. Column and primary-key metadata
+  comes from the selected live schema, not migration declarations. Missing tables,
+  missing primary keys or mismatched transfer schemas stop the operation.
 - Make `Up` retryable with table and column existence checks. A database
   operation can finish before cancellation stops its history row from being
-  written; a retry must recognise the applied change.
+  written; a retry must recognise the applied change. Adoption of a retained
+  data-only table replays every scoped migration of its owning module in order.
+  An already-completed migration must change neither schema nor rows.
 - Prefer composite primary and unique keys that include `tenant_id`. Foreign
   keys between tenant tables include `tenant_id` on both sides.
 - Parent tables come before their children in the registry. Transfers insert
@@ -1395,8 +1421,8 @@ Windows verification runs only for tag pushes and manual workflow runs.
 
 To prepare a minor release, set `module.json`'s version to the next stable
 `0.N.0` version and include `[release:next-minor]` in the actual commit on
-`main`. The existing release baseline is `v0.3.0`, so the next release is
-`v0.4.0`. Then run the `ci` workflow manually on `main` with `release_minor`
+`main`. The existing release baseline is `v0.4.0`, so the next release is
+`v0.5.0`. Then run the `ci` workflow manually on `main` with `release_minor`
 set to `true`. The default is `false`; pushes and pull requests cannot create
 a release tag, even when their commit contains the marker.
 
@@ -1437,7 +1463,7 @@ A moved `main` requires a new workflow run for its current commit.
 - [Jobs](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/platform/jobs/README.md): background transfers
 - [Notifications](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/collaboration/notifications/README.md): mail
   providers for owner invitations
-- [Help](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/content/help/README.md): audience and guide contract
+- [Help articles](#help-articles): route-authorized content
 - [Search](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/records/search/README.md): `SEARCH_CONCURRENCY`
 - [Module lifecycle](https://github.com/gorazana/core/blob/main/module/README.md)
 - [Known limitations](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/docs/known-limitations.md)

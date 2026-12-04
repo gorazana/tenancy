@@ -48,7 +48,7 @@ func (c *LandlordController) actor(ctx contractshttp.Context, ability string) (u
 	}
 	id, err := corehttp.LandlordUserID(ctx)
 	if err != nil {
-		return 0, corehttp.UnauthorizedResponse(ctx, corehttp.ResponseOptions{Redirect: "/login", Namespace: "auth"})
+		return 0, unauthenticatedResponse(ctx)
 	}
 	if !facades.Gate(ctx).Allows(ability, nil) {
 		return 0, corehttp.ForbiddenResponse(ctx)

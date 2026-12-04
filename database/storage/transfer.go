@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	corecontracts "github.com/gorazana/core/contracts"
 	"hash"
 	"slices"
-	corecontracts "github.com/gorazana/core/contracts"
 	"strings"
 )
 
@@ -50,11 +50,11 @@ func (m *Manager) Unused(ctx context.Context, name string) (bool, error) {
 	}
 	schemas := m.connectionSchema(name)
 	for _, table := range m.tables {
-		if !schemas.HasTable(c.config.Prefix + table.Name) {
+		if !schemas.HasTable(c.config.Prefix + table) {
 			continue
 		}
 		var exists bool
-		if err := c.pool.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+c.table(table.Name)+")").Scan(&exists); err != nil {
+		if err := c.pool.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+c.table(table)+")").Scan(&exists); err != nil {
 			return false, err
 		}
 		if exists {
@@ -178,7 +178,10 @@ func (m *Manager) Copy(ctx context.Context, tenantID uint, source, target string
 	// A retired table has no migration. A target that lacks one receives a
 	// data-only copy, in this same transaction, when the organisation has
 	// rows to carry; a target that holds it must hold the same columns.
-	copies := slices.Clone(m.tables)
+	copies, err := m.activeTables(ctx, src)
+	if err != nil {
+		return err
+	}
 	for _, table := range sourceRetired {
 		at := slices.IndexFunc(held, func(t corecontracts.TenantTableDefinition) bool { return t.Name == table.Name })
 		if at >= 0 {
@@ -478,6 +481,19 @@ func (m *Manager) transferConnections(ctx context.Context, source, target string
 	}
 	if err := m.verifyRegistry(ctx, dst); err != nil {
 		return connection{}, connection{}, err
+	}
+	from, err := m.activeTables(ctx, src)
+	if err != nil {
+		return connection{}, connection{}, err
+	}
+	to, err := m.activeTables(ctx, dst)
+	if err != nil {
+		return connection{}, connection{}, err
+	}
+	for i, table := range from {
+		if !slices.Equal(table.Columns, to[i].Columns) || !slices.Equal(table.PrimaryKey, to[i].PrimaryKey) {
+			return connection{}, connection{}, fmt.Errorf("tenant table %s: columns missing or primary key differs between source and target", table.Name)
+		}
 	}
 	return src, dst, nil
 }

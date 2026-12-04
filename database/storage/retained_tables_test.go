@@ -17,7 +17,7 @@ import (
 	"github.com/goravel/framework/contracts/database"
 	sqlitedriver "github.com/ncruces/go-sqlite3/driver"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/module"
 )
 
 // These fixtures intentionally do not use Manager, migrations, framework boot,
@@ -49,8 +49,15 @@ func retainedOptions(filename string) RetainedTableOptions {
 	}
 }
 
-func retainedResultKey(result corecontracts.RetainedTableResult) string {
-	return fmt.Sprintf("%s/%s/%d/%s", result.Scope, result.Connection, result.TenantID, result.Placement)
+func retainedResultKey(result module.TableObservation) string {
+	scope := "invalid"
+	switch result.Scope {
+	case module.InstallationStore:
+		scope = "installation"
+	case module.ScopedStore:
+		scope = "scoped"
+	}
+	return fmt.Sprintf("%s/%s/%d/%s", scope, result.Connection, result.Tenant, result.Placement)
 }
 
 func TestRetainedInspectorIncludesArchivedAndTransferPlacements(t *testing.T) {
@@ -101,21 +108,21 @@ func TestRetainedInspectorIncludesArchivedAndTransferPlacements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, err := inspector.InspectRetainedTables(context.Background(), corecontracts.RetainedTableRequest{
-		Landlord: []string{"archive_settings", "missing_landlord"},
-		Tenant:   []string{"archive_items", "missing_tenant"},
+	results, err := inspector.InspectTables(context.Background(), module.TableRequest{
+		Installation: []string{"archive_settings", "missing_landlord"},
+		Scoped:       []string{"archive_items", "missing_tenant"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]bool{
-		"landlord/landlord/0/landlord":     true,
-		"tenant/shared/0/shared":           true,
-		"tenant/shared/1/current":          true,
-		"tenant/" + dynamic + "/2/current": true,
-		"tenant/pending/2/pending":         true,
-		"tenant/cleanup/2/cleanup":         true,
-		"tenant/shared/3/current":          true,
+		"installation/landlord/0/installation": true,
+		"scoped/shared/0/shared":               true,
+		"scoped/shared/1/current":              true,
+		"scoped/" + dynamic + "/2/current":     true,
+		"scoped/pending/2/pending":             true,
+		"scoped/cleanup/2/cleanup":             true,
+		"scoped/shared/3/current":              true,
 	}
 	for _, result := range results {
 		key := retainedResultKey(result)
@@ -128,7 +135,7 @@ func TestRetainedInspectorIncludesArchivedAndTransferPlacements(t *testing.T) {
 			continue
 		}
 		present, missing := []string{"archive_items"}, []string{"missing_tenant"}
-		if result.Scope == "landlord" {
+		if result.Scope == module.InstallationStore {
 			present, missing = []string{"archive_settings"}, []string{"missing_landlord"}
 		} else if result.Connection == "cleanup" {
 			present, missing = nil, []string{"archive_items", "missing_tenant"}
@@ -136,7 +143,7 @@ func TestRetainedInspectorIncludesArchivedAndTransferPlacements(t *testing.T) {
 		if !reflect.DeepEqual(result.Present, present) || !reflect.DeepEqual(result.Missing, missing) {
 			t.Errorf("%s: present=%v missing=%v; want present=%v missing=%v", key, result.Present, result.Missing, present, missing)
 		}
-		if result.TenantID == 2 && result.TenantStatus != "archived" {
+		if result.Tenant == 2 && result.TenantStatus != "archived" {
 			t.Errorf("archived placement lost its status: %#v", result)
 		}
 	}
@@ -168,7 +175,7 @@ func TestRetainedInspectorMissingLandlordDoesNotCreateAnything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, err := inspector.InspectRetainedTables(context.Background(), corecontracts.RetainedTableRequest{Tenant: []string{"archive_items"}})
+	results, err := inspector.InspectTables(context.Background(), module.TableRequest{Scoped: []string{"archive_items"}})
 	if err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Fatalf("missing landlord must be an explicit error: results=%v err=%v", results, err)
 	}
@@ -205,7 +212,7 @@ func TestRetainedInspectorUnavailablePlacementsAreNotAbsentTables(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, err := inspector.InspectRetainedTables(context.Background(), corecontracts.RetainedTableRequest{Tenant: []string{"archive_items"}})
+	results, err := inspector.InspectTables(context.Background(), module.TableRequest{Scoped: []string{"archive_items"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +247,7 @@ func TestRetainedInspectorLandlordOnlyDoesNotNeedTenantMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, err := inspector.InspectRetainedTables(context.Background(), corecontracts.RetainedTableRequest{Landlord: []string{"archive_settings"}})
+	results, err := inspector.InspectTables(context.Background(), module.TableRequest{Installation: []string{"archive_settings"}})
 	if err != nil || len(results) != 1 || results[0].Err != nil || !reflect.DeepEqual(results[0].Present, []string{"archive_settings"}) {
 		t.Fatalf("landlord-only inspection unexpectedly needs tenant metadata: %v (%v)", results, err)
 	}
@@ -259,12 +266,12 @@ func TestRetainedInspectorDefersInvalidSharedNameUntilTenantInspection(t *testin
 		t.Fatalf("unused shared configuration blocked landlord construction: %v", err)
 	}
 	for _, tenant := range []bool{false, true} {
-		request := corecontracts.RetainedTableRequest{Landlord: []string{"archive_settings"}}
+		request := module.TableRequest{Installation: []string{"archive_settings"}}
 		wantCount := 1
 		if tenant {
-			request.Tenant, wantCount = []string{"archive_items"}, 2
+			request.Scoped, wantCount = []string{"archive_items"}, 2
 		}
-		results, err := inspector.InspectRetainedTables(t.Context(), request)
+		results, err := inspector.InspectTables(t.Context(), request)
 		if err != nil || len(results) != wantCount || results[0].Err != nil || !reflect.DeepEqual(results[0].Present, []string{"archive_settings"}) {
 			t.Fatalf("healthy landlord evidence lost (tenant request %v): %#v; %v", tenant, results, err)
 		}
@@ -309,8 +316,8 @@ func TestRetainedInspectorCopiesProfileErrorsAndPreservesHealthyObservations(t *
 	options.ConnectionErrors["server"] = errors.New("replacement-secret")
 	options.ConnectionErrors["landlord"] = errors.New("caller-added-error")
 
-	results, err := inspector.InspectRetainedTables(t.Context(), corecontracts.RetainedTableRequest{
-		Landlord: []string{"archive_settings"}, Tenant: []string{"archive_items"},
+	results, err := inspector.InspectTables(t.Context(), module.TableRequest{
+		Installation: []string{"archive_settings"}, Scoped: []string{"archive_items"},
 	})
 	if err != nil || len(results) != 6 {
 		t.Fatalf("partial inspection = %#v; %v", results, err)
@@ -320,7 +327,7 @@ func TestRetainedInspectorCopiesProfileErrorsAndPreservesHealthyObservations(t *
 		if result.Connection == "landlord" {
 			healthy++
 			want := []string{"archive_items"}
-			if result.Scope == "landlord" {
+			if result.Scope == module.InstallationStore {
 				want = []string{"archive_settings"}
 			}
 			if result.Err != nil || !reflect.DeepEqual(result.Present, want) || len(result.Missing) != 0 {
@@ -348,7 +355,7 @@ func TestRetainedInspectorMissingTenantMetadataIsAnEnumerationError(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = inspector.InspectRetainedTables(context.Background(), corecontracts.RetainedTableRequest{Tenant: []string{"archive_items"}})
+	_, err = inspector.InspectTables(context.Background(), module.TableRequest{Scoped: []string{"archive_items"}})
 	if err == nil || !strings.Contains(err.Error(), "enumerate") {
 		t.Fatalf("unreadable tenant inventory must not mean zero tenants: %v", err)
 	}
@@ -362,7 +369,7 @@ func TestRetainedInspectorCanceledBeforeOpen(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err = inspector.InspectRetainedTables(ctx, corecontracts.RetainedTableRequest{Tenant: []string{"archive_items"}})
+	_, err = inspector.InspectTables(ctx, module.TableRequest{Scoped: []string{"archive_items"}})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation was hidden: %v", err)
 	}
@@ -404,7 +411,7 @@ func TestRetainedInspectorDoesNotReportCredentialsInInvalidPlacement(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, err := inspector.InspectRetainedTables(context.Background(), corecontracts.RetainedTableRequest{Tenant: []string{"archive_items"}})
+	results, err := inspector.InspectTables(context.Background(), module.TableRequest{Scoped: []string{"archive_items"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +538,7 @@ func TestRetainedInspectorRefusesSQLiteInitializationStatements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = inspector.InspectRetainedTables(context.Background(), corecontracts.RetainedTableRequest{Landlord: []string{"archive_items"}})
+	_, err = inspector.InspectTables(context.Background(), module.TableRequest{Installation: []string{"archive_items"}})
 	if err == nil {
 		t.Fatal("inspection accepted arbitrary SQLite connection initialization")
 	}
@@ -567,8 +574,8 @@ func TestRetainedInspectorReportsRecordedTenantMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	results, err := inspector.InspectRetainedTables(context.Background(), corecontracts.RetainedTableRequest{
-		Landlord: []string{}, Tenant: []string{"old_items"}, TenantMigrations: []string{"m_old"},
+	results, err := inspector.InspectTables(context.Background(), module.TableRequest{
+		Installation: []string{}, Scoped: []string{"old_items"}, ScopedMigrations: []string{"m_old"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -581,9 +588,9 @@ func TestRetainedInspectorReportsRecordedTenantMigrations(t *testing.T) {
 		got[retainedResultKey(result)] = result.Recorded
 	}
 	want := map[string][]string{
-		"tenant/shared/0/shared": {"m_old"},
-		"tenant/lost/1/current":  {"m_old"},
-		"tenant/fresh/2/current": nil,
+		"scoped/shared/0/shared": {"m_old"},
+		"scoped/lost/1/current":  {"m_old"},
+		"scoped/fresh/2/current": nil,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("recorded = %v, want %v", got, want)

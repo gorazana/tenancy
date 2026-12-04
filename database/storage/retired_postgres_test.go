@@ -57,7 +57,7 @@ func postgresRetiredFixture(t *testing.T) (*Manager, map[string]connection, cont
 		{Name: "notes", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"tenant_id", "id"}},
 		receiptTable,
 	}
-	migration := corecontracts.TenantMigration{Signature: "postgres_retired_fixture", Tables: tables, Up: func(ctx context.Context, s schema.Schema) error {
+	migration := fixtureMigration{Signature: "postgres_retired_fixture", Tables: tables, Up: func(ctx context.Context, s schema.Schema) error {
 		c := connection{pool: pool, config: s.Orm().Config()}
 		for _, query := range []string{
 			"CREATE TABLE IF NOT EXISTS " + c.table("notes") + " (tenant_id BIGINT NOT NULL,id BIGINT NOT NULL,value TEXT,PRIMARY KEY(tenant_id,id))",
@@ -70,7 +70,7 @@ func postgresRetiredFixture(t *testing.T) (*Manager, map[string]connection, cont
 		return nil
 	}}
 	root := orms["landlord"]
-	manager, err := NewManager(root, &testSchema{orm: root}, cfg, []corecontracts.TenantMigration{migration})
+	manager, err := NewManager(root, &testSchema{orm: root}, cfg, fixtureRegistry(t, []fixtureMigration{migration}))
 	if err != nil {
 		t.Fatal(err)
 	}

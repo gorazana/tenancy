@@ -24,7 +24,7 @@ func TestAlternativeProviderTenantMembershipAndRealmIsolation(t *testing.T) {
 	if !synthetic {
 		t.Skip("requires the independently installed synthetic identity provider")
 	}
-	if featuretest.ModuleInstalled("access") {
+	if featuretest.ModuleInstalled(app, "access") {
 		t.Fatal("alternative-provider test must run with zero Defender modules")
 	}
 	for _, table := range []string{"users", "roles", "permissions", "member_users", "member_roles", "member_permissions"} {

@@ -12,7 +12,7 @@ import (
 )
 
 // Permissions installs every registered tenant permission catalogue
-// (core/module TenantPermissions) in existing tenants: for upgrades and
+// from security.Declarations in existing tenants: for upgrades and
 // newly added modules. It is idempotent. Without --grant-owner nothing is
 // granted: new permissions appear in the tenant and its owner grants them
 // explicitly; with it, they are added to the owner role (never removed).

@@ -3,17 +3,22 @@ package providers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/goravel/framework/contracts/binding"
+	contractsconfig "github.com/goravel/framework/contracts/config"
 	contractsfilesystem "github.com/goravel/framework/contracts/filesystem"
 	"github.com/goravel/framework/contracts/foundation"
+	"github.com/goravel/framework/contracts/route"
 	coreauthz "github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
 	corefilesystem "github.com/gorazana/core/filesystem"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/http/pipeline"
+	"github.com/gorazana/core/i18n"
 	"github.com/gorazana/core/module"
+	tenancyconfig "github.com/gorazana/tenancy/config"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/database/repositories"
 	"github.com/gorazana/tenancy/database/storage"
@@ -23,21 +28,8 @@ import (
 	"github.com/gorazana/tenancy/usecases"
 	"github.com/gorazana/tenancy/workspace"
 	"io/fs"
-	"reflect"
 	"strings"
 	"time"
-)
-
-const (
-	ManagerBinding            = "tenancy.manager"
-	ControllerBinding         = "tenancy.controller"
-	AdministrationBinding     = "tenancy.administration"
-	LandlordControllerBinding = "tenancy.landlord_controller"
-	ManageBinding             = "tenancy.manage"
-	TransferBinding           = "tenancy.transfer"
-	ResolveBinding            = "tenancy.resolve"
-	DatabasesBinding          = "tenancy.databases"
-	PermissionsBinding        = "tenancy.permissions"
 )
 
 // resolverTimeout bounds one landlord lookup of a tenant database by
@@ -45,11 +37,16 @@ const (
 const resolverTimeout = 5 * time.Second
 
 type TenancyProvider struct {
-	Permissions []corecontracts.PermissionDefinition
-	Routes      []func()
+	Permissions []security.Permission
+	Routes      []func(route.Router)
 	// Catalogue holds resources/lang/<locale>.json, registered as "tenancy".
 	Catalogue fs.FS
 }
+
+var _ module.SensitiveContext = (*TenancyProvider)(nil)
+
+// SensitiveContextKeys declares private keys before provider logging can begin.
+func (*TenancyProvider) SensitiveContextKeys() []any { return middleware.LogContextKeys() }
 
 func (*TenancyProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
@@ -57,50 +54,35 @@ func (*TenancyProvider) Relationship() binding.Relationship {
 		Dependencies: []string{binding.Config, binding.Orm, binding.Schema, binding.Auth, binding.Session, binding.Gate, binding.Log, binding.View, binding.Route, corecontracts.WorkspaceRegistryBinding, corecontracts.LandlordAccountsBinding, corecontracts.TenantAccountsBinding, corecontracts.CurrentIdentityBinding, corecontracts.PermissionCheckerBinding},
 	}
 }
+func (*TenancyProvider) Configure(cfg contractsconfig.Config) error {
+	p, err := tenancyconfig.Resolve(cfg)
+	if err != nil {
+		return err
+	}
+	tenancyconfig.Apply(cfg, p)
+	return nil
+}
+
 func (p *TenancyProvider) Register(app foundation.Application) {
-	registerHelp()
-	module.APIOperations("tenancy", apiOperations()...)
-	module.Catalogues("tenancy", "tenancy", p.Catalogue)
-	p.registerLifecycle()
+	registrar := module.For(app, "tenancy")
+	security.Declarations.Add(registrar, p.Permissions...)
+	pipeline.Middleware.Add(registrar, pipeline.Stage{When: pipeline.BeforeSession, Handler: middleware.DomainsFor(func() (string, uint) { return tenancyconfig.OrganisationMode(), tenancyconfig.DefaultOrganisation() })})
+	pipeline.BodyLimits.Add(registrar, pipeline.BodyLimit{Route: "POST /admin/tenants/*/logo", Bytes: 3 << 20}, pipeline.BodyLimit{Route: "POST /settings/logo", Bytes: 3 << 20})
+
+	registerHelp(app)
+	for _, operation := range apiOperations() {
+		pipeline.RouteRules.Add(registrar, operation.rule)
+	}
+	i18n.Catalogues.Add(registrar, i18n.Catalogue{Namespace: "tenancy", Files: p.Catalogue})
+	p.registerLifecycle(app)
 	registerSelfProfile(app)
 	app.Singleton(ManagerBinding, func(app foundation.Application) (any, error) {
-		migrations, err := module.Current().TenantMigrationList()
+		registry, err := module.Of(app)
 		if err != nil {
 			return nil, err
 		}
-		manager, err := storage.NewManager(coredatabase.SafeOrm(app.MakeOrm()), app.MakeSchema(), app.MakeConfig(), migrations)
+		manager, err := storage.NewManager(coredatabase.SafeOrm(app.MakeOrm()), app.MakeSchema(), app.MakeConfig(), registry)
 		if err != nil {
-			return nil, err
-		}
-		landlord, err := module.Current().LandlordTableList()
-		if err != nil {
-			return nil, err
-		}
-		if err := manager.DeclareLandlord(landlord...); err != nil {
-			return nil, err
-		}
-		// Removed modules' retained tables stay known (core/module
-		// RetiredTables): tenant ones are carried as stored, and landlord
-		// ones are never mistaken for unregistered tenant data.
-		retiredTenant, err := module.Current().RetiredTenantTables()
-		if err != nil {
-			return nil, err
-		}
-		if err := manager.DeclareRetired(retiredTenant...); err != nil {
-			return nil, err
-		}
-		purged, err := module.Current().PurgedTenantTables()
-		if err != nil {
-			return nil, err
-		}
-		if err := manager.DeclarePurged(purged...); err != nil {
-			return nil, err
-		}
-		retiredLandlord, err := module.Current().RetiredLandlordTables()
-		if err != nil {
-			return nil, err
-		}
-		if err := manager.DeclareLandlord(retiredLandlord...); err != nil {
 			return nil, err
 		}
 		// Isolated tenant databases are created at runtime; their connection
@@ -286,7 +268,9 @@ func (p *TenancyProvider) Boot(app foundation.Application) {
 		panic(err)
 	}
 	// Every Tenancy permission is a landlord grant.
-	coreauthz.RegisterPermissions(app.MakeGate(), p.Permissions, corehttp.LandlordUserID, checker, app.MakeLog())
+	if err := coreauthz.RegisterPermissions(app, app.MakeGate(), "tenancy", p.Permissions, corehttp.LandlordUserID, checker, app.MakeLog()); err != nil {
+		panic(err)
+	}
 	registry, err := makeService[corecontracts.WorkspaceRegistry](app, corecontracts.WorkspaceRegistryBinding)
 	if err != nil {
 		panic(err)
@@ -311,36 +295,6 @@ func (p *TenancyProvider) Boot(app foundation.Application) {
 	}
 }
 
-// BindingTypeError reports a composition mismatch without exposing the bound value.
-type BindingTypeError struct {
-	Binding  string
-	Expected string
-	Actual   string
-}
-
-func (e *BindingTypeError) Error() string {
-	return fmt.Sprintf("tenancy binding %q: expected %s, got %s", e.Binding, e.Expected, e.Actual)
-}
-
-func makeService[T any](app foundation.Application, key string) (T, error) {
-	var zero T
-	value, err := app.Make(key)
-	if err != nil {
-		return zero, err
-	}
-	service, ok := value.(T)
-	if ok {
-		reflected := reflect.ValueOf(service)
-		switch reflected.Kind() {
-		case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-			ok = !reflected.IsNil()
-		}
-	}
-	if !ok {
-		return zero, &BindingTypeError{Binding: key, Expected: reflect.TypeFor[T]().String(), Actual: fmt.Sprintf("%T", value)}
-	}
-	return service, nil
-}
 func dependencies(app foundation.Application) (contracts.Repository, *storage.Manager, *storage.Locks, error) {
 	repo, err := makeService[contracts.Repository](app, contracts.RepositoryBinding)
 	if err != nil {

@@ -112,7 +112,7 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
 	app := fixture.Boot(t)
-	if !featuretest.ModuleInstalled("access") {
+	if !featuretest.ModuleInstalled(app, "access") {
 		t.Skip("this integration exercises Defender's login cookies, password persistence and member schema; provider-independent Tenancy features run separately")
 	}
 	if _, err := facades.Resolve[corecontracts.TenantDatabaseProvider](corecontracts.TenantDatabaseProviderBinding); err != nil {

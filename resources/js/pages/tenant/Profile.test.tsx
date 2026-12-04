@@ -18,8 +18,7 @@ describe('Tenant profile settings', () => {
   it('uses the current tenant name and submits optional details without any tenant selector', () => {
     const { container } = render(<ConfirmProvider><Profile {...page} /></ConfirmProvider>)
     const heading = screen.getByRole('heading', { level: 1, name: 'Northwind Example' })
-    expect(container.querySelectorAll('[data-ui-guide="tenancy.branding.review"]')).toHaveLength(1)
-    expect(container.querySelector('[data-ui-guide="tenancy.branding.review"]')).toContainElement(heading)
+    expect(heading).toBeVisible()
     const form = container.querySelector<HTMLFormElement>('form[action="/settings/profile"]')!
     expect(form).not.toBeNull()
     expect(form.querySelector('[required]')).toBeNull()
@@ -30,7 +29,7 @@ describe('Tenant profile settings', () => {
 
   it('keeps the profile read-only without the update grant', () => {
     const { container } = render(<ConfirmProvider><Profile {...page} editable={false} /></ConfirmProvider>)
-    expect(container.querySelector('[data-ui-guide="tenancy.branding.review"]')).toContainElement(screen.getByRole('heading', { level: 1, name: 'Northwind Example' }))
+    expect(screen.getByRole('heading', { level: 1, name: 'Northwind Example' })).toBeVisible()
     expect(container.querySelector('.ui-ws-page form')).toBeNull()
     expect(container.querySelector('.ui-ws-page input, .ui-ws-page textarea')).toBeNull()
   })

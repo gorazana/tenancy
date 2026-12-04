@@ -64,7 +64,6 @@ export function TenantDrawer({ drawer }: { drawer: Model }) {
       }
     >
       <form
-        data-ui-guide="tenancy.create_tenant.save"
         className="ui-form"
         id="tenant-form"
         action={drawer.action}

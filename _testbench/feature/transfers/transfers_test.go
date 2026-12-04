@@ -7,14 +7,17 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"app/tests/packages/tenancy/feature/fixture"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
+	corejobs "github.com/gorazana/core/jobs"
+	"github.com/gorazana/core/kernel/errs"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/tenancy/http/controllers"
 	"github.com/gorazana/tenancy/providers"
@@ -145,24 +148,52 @@ func TestMoveStartedFromThePageDispatchesRegisteredJob(t *testing.T) {
 
 	// Invoke the actual registered handler with a fresh execution context,
 	// after both HTTP requests have finished.
-	types, err := module.Current().JobTypeList()
+	registry, err := module.Of(app)
 	if err != nil {
 		t.Fatal(err)
 	}
-	index := slices.IndexFunc(types, func(job corecontracts.JobDefinition) bool { return job.Type == usecases.TransferJob })
-	if index < 0 || types[index].Tenant || types[index].Ability != "tenancy.databases.transfer" || types[index].Handle == nil {
-		t.Fatal("tenancy.database_transfer is not a permission-checked platform job")
+	definition, found := corejobs.Jobs.Get(registry, usecases.TransferJob)
+	if !found || definition.Name != usecases.TransferJob || definition.Timeout != 6*time.Hour || definition.MaxAttempts != 3 || definition.Backoff != time.Minute || !definition.Unique {
+		t.Fatal("tenancy.database_transfer lost its execution policy")
 	}
-	run := &transferRun{dispatch: first}
-	if err := types[index].Handle(t.Context(), run); err != nil {
+	handle, typed := definition.Handle.(func(context.Context, usecases.TransferPayload) error)
+	if !typed {
+		t.Fatalf("unexpected transfer handler: %T", definition.Handle)
+	}
+	jobContext := scope.WithActor(t.Context(), scope.Actor{ID: scope.ActorID(operator), Kind: scope.User})
+	if app.MakeGate().WithContext(jobContext).Allows("tenancy.databases.transfer", nil) {
+		t.Fatal("a restored actor without a credential must not authenticate at the request Gate")
+	}
+	zero := scope.WithActor(t.Context(), scope.Actor{Kind: scope.User})
+	if err := handle(zero, payload); errs.KindOf(err) != errs.Forbidden || connection() != "sqlite" {
+		t.Fatalf("zero requester was not permanently denied before transfer: %v", err)
+	}
+	if synthetic {
+		identity, _ := fixture.Synthetic(t)
+		// Removing the fixture principal removes all of its grants; the
+		// already-dispatched request must still be rejected by the checker.
+		identity.DeleteLandlord(operator)
+		if err := handle(jobContext, payload); errs.KindOf(err) != errs.Forbidden || connection() != "sqlite" {
+			t.Fatalf("revoked requester was not permanently denied before transfer: %v", err)
+		}
+		// Restore an active principal and its declared permissions for the
+		// success case, using exactly the existing fixture grant path.
+		fixture.LandlordRoute(t, app, "platform@example.test")
+	}
+	if err := handle(jobContext, payload); err != nil {
 		t.Fatal(err)
 	}
 	moved := connection()
 	if !strings.HasPrefix(moved, "tdb_") {
 		t.Fatalf("after the job the tenant uses %q", moved)
 	}
-	if run.stage != "moved" || run.facts["tenant"] != fmt.Sprint(tenant) || run.facts["connection"] != moved {
-		t.Fatalf("transfer progress = %q %v; connection = %q", run.stage, run.facts, moved)
+	// Completion is the existing owner journal, not a second Jobs progress row.
+	var status, pending, cleanup string
+	if err := pool.QueryRow("SELECT status, pending_connection, cleanup_connection FROM tenants WHERE id = ?", tenant).Scan(&status, &pending, &cleanup); err != nil {
+		t.Fatal(err)
+	}
+	if status != "active" || pending != "" || cleanup != "" {
+		t.Fatalf("incomplete transfer journal: status=%q pending=%q cleanup=%q connection=%q", status, pending, cleanup, moved)
 	}
 }
 
@@ -193,20 +224,4 @@ func (d *captureDispatcher) Dispatch(_ context.Context, request corecontracts.Jo
 	}
 	d.requests = append(d.requests, capturedDispatch{request: request, payload: payload, id: execution.id})
 	return execution.id, nil
-}
-
-type transferRun struct {
-	dispatch capturedDispatch
-	stage    string
-	facts    map[string]string
-}
-
-func (r *transferRun) ID() string                   { return r.dispatch.id }
-func (*transferRun) Attempt() int                   { return 1 }
-func (r *transferRun) RequestedBy() uint            { return r.dispatch.request.RequestedBy }
-func (r *transferRun) Payload(into any) error       { return json.Unmarshal(r.dispatch.payload, into) }
-func (*transferRun) Cancelled(context.Context) bool { return false }
-func (r *transferRun) Stage(_ context.Context, name string, facts map[string]string) error {
-	r.stage, r.facts = name, facts
-	return nil
 }

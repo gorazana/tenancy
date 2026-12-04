@@ -210,7 +210,6 @@ function TierDrawer({ drawer: d }: { drawer: DrawerModel }) {
       }
     >
       <form
-        data-ui-guide="tenancy.tier.save"
         className="ui-form"
         id="tier-form"
         action={d.action}

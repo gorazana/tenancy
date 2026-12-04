@@ -8,12 +8,12 @@ import (
 	"github.com/gorazana/tenancy/providers"
 )
 
-func selfProfile() {
+func selfProfile(router route.Router) {
 	c, err := facades.Resolve[*controllers.SelfProfileController](providers.SelfProfileControllerBinding)
 	if err != nil {
 		panic(err)
 	}
-	facades.Route().Middleware(middleware.Secure()).Group(func(r route.Router) {
+	router.Middleware(middleware.Secure()).Group(func(r route.Router) {
 		r.Get("/settings/profile", c.Show).Name("tenancy.profile.show")
 		r.Post("/settings/profile", c.Update).Name("tenancy.profile.update")
 		r.Post("/settings/logo", c.UploadLogo).Name("tenancy.profile.logo")

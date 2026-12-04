@@ -120,7 +120,7 @@ func newFixture(t *testing.T, extra ...corecontracts.TenantTableDefinition) fixt
 	calls := map[string]int{}
 	tables := []corecontracts.TenantTableDefinition{{Name: "notes", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"tenant_id", "id"}}}
 	tables = append(tables, extra...)
-	migration := corecontracts.TenantMigration{Signature: "create_notes", Tables: tables, Up: func(ctx context.Context, schema schema.Schema) error {
+	migration := fixtureMigration{Signature: "create_notes", Tables: tables, Up: func(ctx context.Context, schema schema.Schema) error {
 		db := testOrmOf(schema.Orm())
 		calls[db.configuration.Database]++
 		_, err := db.pool.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS notes (tenant_id INTEGER NOT NULL,id INTEGER NOT NULL,value TEXT,PRIMARY KEY(tenant_id,id))")
@@ -142,7 +142,7 @@ func newFixture(t *testing.T, extra ...corecontracts.TenantTableDefinition) fixt
 		}
 		return nil
 	}}
-	manager, err := NewManager(root, &testSchema{orm: root}, cfg, []corecontracts.TenantMigration{migration})
+	manager, err := NewManager(root, &testSchema{orm: root}, cfg, fixtureRegistry(t, []fixtureMigration{migration}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,11 +402,11 @@ func TestTenantForeignKeysRequireOwnershipInConstraint(t *testing.T) {
 	for _, reference := range []string{"notes(id)", "users(id)"} {
 		t.Run(reference, func(t *testing.T) {
 			f := newFixture(t)
-			migration := corecontracts.TenantMigration{Signature: "unsafe_relation", Tables: []corecontracts.TenantTableDefinition{{Name: "unsafe_children", Columns: []string{"tenant_id", "id", "note_id"}, PrimaryKey: []string{"tenant_id", "id"}}}, Up: func(ctx context.Context, s schema.Schema) error {
+			migration := fixtureMigration{Signature: "unsafe_relation", Tables: []corecontracts.TenantTableDefinition{{Name: "unsafe_children", Columns: []string{"tenant_id", "id", "note_id"}, PrimaryKey: []string{"tenant_id", "id"}}}, Up: func(ctx context.Context, s schema.Schema) error {
 				_, err := testOrmOf(s.Orm()).pool.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS unsafe_children (tenant_id INTEGER NOT NULL,id INTEGER NOT NULL,note_id INTEGER,PRIMARY KEY(tenant_id,id),FOREIGN KEY(note_id) REFERENCES "+reference+")")
 				return err
 			}}
-			manager, err := NewManager(f.orm, &testSchema{orm: f.orm}, f.config, append(f.manager.migrations, migration))
+			manager, err := NewManager(f.orm, &testSchema{orm: f.orm}, f.config, fixtureRegistry(t, append(f.fixtureMigrations(), migration)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -422,7 +422,7 @@ func TestInterruptedTenantMigrationCanBeRetried(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	attempts := 0
-	migration := corecontracts.TenantMigration{Signature: "retryable_create", Tables: []corecontracts.TenantTableDefinition{{Name: "retry_notes", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"tenant_id", "id"}}}, Up: func(ctx context.Context, s schema.Schema) error {
+	migration := fixtureMigration{Signature: "retryable_create", Tables: []corecontracts.TenantTableDefinition{{Name: "retry_notes", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"tenant_id", "id"}}}, Up: func(ctx context.Context, s schema.Schema) error {
 		attempts++
 		_, err := testOrmOf(s.Orm()).pool.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS retry_notes (tenant_id INTEGER NOT NULL,id INTEGER NOT NULL,value TEXT,PRIMARY KEY(tenant_id,id))")
 		if attempts == 1 {
@@ -430,7 +430,7 @@ func TestInterruptedTenantMigrationCanBeRetried(t *testing.T) {
 		}
 		return err
 	}}
-	manager, err := NewManager(f.orm, &testSchema{orm: f.orm}, f.config, append(f.manager.migrations, migration))
+	manager, err := NewManager(f.orm, &testSchema{orm: f.orm}, f.config, fixtureRegistry(t, append(f.fixtureMigrations(), migration)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +454,7 @@ func TestNamedConnectionDoesNotTrustCachedParentConfiguration(t *testing.T) {
 	isolated.reportedConfig = &f.orm.configuration
 	f.config.values["database.connections.isolated.schema"] = "tenant"
 	f.config.values["database.connections.isolated.prefix"] = "member_"
-	manager, err := NewManager(f.orm, &testSchema{orm: f.orm}, f.config, f.manager.migrations)
+	manager, err := NewManager(f.orm, &testSchema{orm: f.orm}, f.config, fixtureRegistry(t, f.fixtureMigrations()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +462,7 @@ func TestNamedConnectionDoesNotTrustCachedParentConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selected.config.Driver != "PostgreSQL" || selected.config.Schema != "tenant" || selected.config.Prefix != "member_" || selected.pool != isolated.pool {
+	if selected.config.Connection != "isolated" || selected.config.Driver != "PostgreSQL" || selected.config.Schema != "tenant" || selected.config.Prefix != "member_" || selected.pool != isolated.pool {
 		t.Fatalf("named connection borrowed parent configuration: %+v", selected.config)
 	}
 }

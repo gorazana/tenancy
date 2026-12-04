@@ -164,8 +164,8 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 		related[link.(map[string]any)["href"].(string)] = true
 	}
 	for href, owner := range map[string]string{"/admin/licensing/tiers": "licensing", "/admin/billing/plans": "billing"} {
-		if related[href] != featuretest.ModuleInstalled(owner) {
-			t.Fatalf("tiers related links = %v (%s installed: %v)", tenantPageProps(t, tiers)["related"], owner, featuretest.ModuleInstalled(owner))
+		if related[href] != featuretest.ModuleInstalled(app, owner) {
+			t.Fatalf("tiers related links = %v (%s installed: %v)", tenantPageProps(t, tiers)["related"], owner, featuretest.ModuleInstalled(app, owner))
 		}
 	}
 	if tenantPageProps(t, tiers)["drawer"].(map[string]any)["form"].(map[string]any)["name"] != "Standard" || tenantPageProps(t, tiers)["drawer"].(map[string]any)["action"] != tierURL {
