@@ -92,11 +92,12 @@ func (s Purges) Inspect(ctx context.Context, purge coretenancy.StorePurge, each 
 			connections = append(connections, tenant.Connection)
 		}
 	}
-	connections, report.Uninspected, err = s.otherStores(ctx, purge, connections, purgeProtectedStores(tenants, report.Tenants))
+	stores := map[string]coretenancy.PurgedStore{}
+	connections, report.Uninspected, err = s.otherStores(ctx, purge, connections, purgeProtectedStores(tenants, report.Tenants), stores)
 	if err != nil {
 		return report, err
 	}
-	report.Stores = s.stores(ctx, purge, connections, nil)
+	report.Stores = s.stores(ctx, purge, connections, stores)
 	report.Complete = purgeComplete(report, purge)
 	return report, nil
 }
@@ -107,7 +108,8 @@ func (s Purges) Inspect(ctx context.Context, purge coretenancy.StorePurge, each 
 // module table; one that cannot be opened is returned as uninspected and
 // keeps the purge incomplete until the operator acknowledges it. Stores of a blocked or
 // failed organisation, including the two ends of its move, are left alone.
-func (s Purges) otherStores(ctx context.Context, purge coretenancy.StorePurge, connections []string, protected map[string]bool) ([]string, []string, error) {
+// stores retains failed discovery attempts even if a later read succeeds.
+func (s Purges) otherStores(ctx context.Context, purge coretenancy.StorePurge, connections []string, protected map[string]bool, stores map[string]coretenancy.PurgedStore) ([]string, []string, error) {
 	if s.Recorded != nil {
 		recorded, err := s.Recorded(ctx)
 		if err != nil {
@@ -135,7 +137,11 @@ func (s Purges) otherStores(ctx context.Context, purge coretenancy.StorePurge, c
 			uninspected = append(uninspected, name)
 			continue
 		}
-		if rows, err := s.Storage.ModuleRows(ctx, name, 0, purge.Tables); err != nil || len(rows) > 0 {
+		rows, err := s.Storage.ModuleRows(ctx, name, 0, purge.Tables)
+		if err != nil {
+			stores[name] = coretenancy.PurgedStore{Failed: purgeStoreFailure(nil, err)}
+		}
+		if err != nil || len(rows) > 0 {
 			connections = append(connections, name)
 		}
 	}
@@ -179,12 +185,13 @@ func (s Purges) inspectTenant(ctx context.Context, id uint, each func(context.Co
 	return each(contracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant.ID)), tenant.Connection), kernelscope.TenantID(tenant.ID))
 }
 
-// stores describes each connection once. dropped carries Purge's results.
-func (s Purges) stores(ctx context.Context, purge coretenancy.StorePurge, connections []string, dropped map[string]coretenancy.PurgedStore) []coretenancy.PurgedStore {
+// stores describes each connection once. outcomes carries prior discovery
+// failures and Purge's results, which later reads must not erase.
+func (s Purges) stores(ctx context.Context, purge coretenancy.StorePurge, connections []string, outcomes map[string]coretenancy.PurgedStore) []coretenancy.PurgedStore {
 	shared := s.Storage.SharedConnection()
 	stores := make([]coretenancy.PurgedStore, 0, len(connections))
 	for _, connection := range connections {
-		store := dropped[connection]
+		store := outcomes[connection]
 		store.Connection, store.Shared = connection, connection == shared
 		rows, err := s.Storage.ModuleRows(ctx, connection, 0, purge.Tables)
 		store.Rows = rows
@@ -262,21 +269,21 @@ func (s Purges) Purge(ctx context.Context, purge coretenancy.StorePurge, each fu
 	for connection := range freshProtected {
 		protected[connection] = true
 	}
-	connections, report.Uninspected, err = s.otherStores(ctx, purge, connections, protected)
+	stores := map[string]coretenancy.PurgedStore{}
+	connections, report.Uninspected, err = s.otherStores(ctx, purge, connections, protected, stores)
 	if err != nil {
 		return report, err
 	}
-	dropped := map[string]coretenancy.PurgedStore{}
 	for _, connection := range connections {
-		if protected[connection] {
+		if protected[connection] || stores[connection].Failed != nil {
 			continue
 		}
 		var store coretenancy.PurgedStore
 		store.Dropped, _, err = s.Storage.DropModuleTables(ctx, connection, purge.Tables, purge.Migrations)
 		store.Failed = purgeStoreFailure(nil, err)
-		dropped[connection] = store
+		stores[connection] = store
 	}
-	report.Stores = s.stores(ctx, purge, connections, dropped)
+	report.Stores = s.stores(ctx, purge, connections, stores)
 	report.Complete = purgeComplete(report, purge)
 	return report, nil
 }
@@ -336,6 +343,9 @@ func purgeStoreFailure(previous *errs.Error, cause error) *errs.Error {
 		return previous
 	}
 	if previous != nil {
+		if previous == cause {
+			return previous
+		}
 		cause = errors.Join(previous, cause)
 	}
 	if classified, ok := cause.(*errs.Error); ok {
