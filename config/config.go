@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 
 	contractsconfig "github.com/goravel/framework/contracts/config"
@@ -13,7 +14,20 @@ import (
 	coredatabase "github.com/gorazana/core/database"
 )
 
-func Register(config contractsconfig.Config) {
+// Placement is the resolved store configuration. The remaining tenancy
+// defaults are computed in the same read-only pass for Apply.
+type Placement struct {
+	SharedConnection string
+	Servers          []map[string]string
+	Connections      map[string]map[string]any
+	values           map[string]any
+}
+
+// Resolve reads configuration and environment without writing to the application.
+func Resolve(config contractsconfig.Config) (Placement, error) {
+	if config == nil {
+		return Placement{}, fmt.Errorf("tenancy configuration is required")
+	}
 	hosts := []string{"localhost", "127.0.0.1", "::1"}
 	if host := config.GetString("http.host"); host != "" {
 		hosts = append(hosts, host)
@@ -39,7 +53,8 @@ func Register(config contractsconfig.Config) {
 	if databases == "" {
 		databases = path.Storage("tenants")
 	}
-	config.Add("tenancy", map[string]any{
+	servers, connections := resolveServers(config)
+	values := map[string]any{
 		"organisation_mode":       deploymentMode(strings.TrimSpace(fmt.Sprint(config.Env("TENANT_ORGANISATION_MODE", "multi"))), defaultPath()),
 		"default_organisation_id": int(readDefault(defaultPath())),
 		"default_name":            fmt.Sprint(config.Env("TENANT_DEFAULT_NAME", "")),
@@ -99,7 +114,7 @@ func Register(config contractsconfig.Config) {
 		// Isolated SQLite tenant databases are created here as <uuid>.sqlite.
 		"database_directory": databases,
 		// Extra PostgreSQL placement servers for isolated tenant databases.
-		"servers":          registerServers(config),
+		"servers":          servers,
 		"landlord_domains": hosts,
 		// Database moves started from the page run as background jobs when a
 		// Jobs module is installed (TENANT_BACKGROUND_TRANSFERS, default true).
@@ -108,13 +123,27 @@ func Register(config contractsconfig.Config) {
 		// private storage/app/tenant-logos). Use a shared or object-store disk
 		// when several instances serve the platform.
 		"logo_disk": config.Env("TENANT_LOGO_DISK", "local"),
-	})
+	}
+	return Placement{SharedConnection: shared, Servers: servers, Connections: connections, values: values}, nil
+}
+
+// Apply writes the resolved values using the owner's Configure view.
+func Apply(cfg contractsconfig.Config, p Placement) {
+	names := make([]string, 0, len(p.Connections))
+	for name := range p.Connections {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		cfg.Add("database.connections."+name, p.Connections[name])
+	}
+	cfg.Add("tenancy", p.values)
 }
 
 var serverKey = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
-// registerServers reads extra PostgreSQL placement servers for isolated tenant
-// databases and registers an administrative connection profile (tsrv_<key>)
+// resolveServers reads extra PostgreSQL placement servers for isolated tenant
+// databases and resolves an administrative connection profile (tsrv_<key>)
 // for each. The main server is always the shared connection's server.
 //
 //	TENANT_DATABASE_SERVERS=premium,eu
@@ -122,8 +151,9 @@ var serverKey = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 //	TENANT_SERVER_PREMIUM_HOST=… PORT USERNAME PASSWORD
 //	TENANT_SERVER_PREMIUM_DATABASE=postgres   (maintenance database)
 //	TENANT_SERVER_PREMIUM_SSLMODE=require
-func registerServers(config contractsconfig.Config) []map[string]string {
+func resolveServers(config contractsconfig.Config) ([]map[string]string, map[string]map[string]any) {
 	var servers []map[string]string
+	connections := map[string]map[string]any{}
 	for _, key := range strings.Split(fmt.Sprint(config.Env("TENANT_DATABASE_SERVERS", "")), ",") {
 		key = strings.TrimSpace(strings.ToLower(key))
 		if key == "" || key == "main" || !serverKey.MatchString(key) {
@@ -137,18 +167,18 @@ func registerServers(config contractsconfig.Config) []map[string]string {
 			return value
 		}
 		connection := "tsrv_" + strings.ReplaceAll(key, "-", "_")
-		config.Add("database.connections."+connection, map[string]any{
+		connections[connection] = map[string]any{
 			"diagnostic_driver": "postgres",
 			"host":              env("HOST", ""), "port": env("PORT", "5432"), "database": env("DATABASE", "postgres"),
 			"username": env("USERNAME", ""), "password": env("PASSWORD", ""),
 			"sslmode": env("SSLMODE", "disable"), "schema": "public", "prefix": "", "singular": false,
 			"via": func() (driver.Driver, error) { return coredatabase.Postgres(connection) },
-		})
+		}
 		label := env("LABEL", "")
 		if label == "" {
 			label = strings.ToUpper(key[:1]) + key[1:] + " server"
 		}
 		servers = append(servers, map[string]string{"key": key, "label": label, "connection": connection})
 	}
-	return servers
+	return servers, connections
 }

@@ -55,7 +55,11 @@ func (*TenancyProvider) Relationship() binding.Relationship {
 	}
 }
 func (*TenancyProvider) Configure(cfg contractsconfig.Config) error {
-	tenancyconfig.Register(cfg)
+	p, err := tenancyconfig.Resolve(cfg)
+	if err != nil {
+		return err
+	}
+	tenancyconfig.Apply(cfg, p)
 	return nil
 }
 

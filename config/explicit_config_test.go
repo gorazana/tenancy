@@ -8,7 +8,7 @@ import (
 	frameworkfoundation "github.com/goravel/framework/foundation"
 )
 
-func TestRegisterUsesTheSuppliedConfiguration(t *testing.T) {
+func TestResolveAndApplyUseTheSuppliedConfiguration(t *testing.T) {
 	previous := frameworkfoundation.App
 	frameworkfoundation.App = nil
 	t.Cleanup(func() { frameworkfoundation.App = previous })
@@ -17,7 +17,14 @@ func TestRegisterUsesTheSuppliedConfiguration(t *testing.T) {
 	t.Setenv("TENANT_DEFAULT_NAME", "Explicit configuration")
 	cfg := frameworkconfig.NewApplication(filepath.Join(t.TempDir(), "missing.env"))
 	cfg.Add("database.default", "explicit_store")
-	Register(cfg)
+	p, err := Resolve(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Get("tenancy") != nil {
+		t.Fatal("Resolve wrote to configuration")
+	}
+	Apply(cfg, p)
 	if got := cfg.GetString("tenancy.shared_connection"); got != "explicit_store" {
 		t.Fatalf("shared connection = %q", got)
 	}

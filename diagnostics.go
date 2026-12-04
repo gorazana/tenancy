@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/goravel/framework/contracts/config"
 	"github.com/goravel/framework/contracts/database"
@@ -44,20 +47,44 @@ func (retainedInspector) InspectTables(ctx context.Context, request module.Table
 // Configuration declares connection metadata in memory. No provider boot,
 // runtime driver factory, store creation or data/schema write takes place.
 func configuredRetainedInspector() (module.StoreInspector, error) {
-	cfg := facades.ConfigFor("tenancy")
-	tenancyconfig.Register(cfg)
+	cfg := facades.Config()
+	placement, err := tenancyconfig.Resolve(cfg)
+	if err != nil {
+		return nil, err
+	}
 	options := storage.RetainedTableOptions{
-		Landlord: cfg.GetString("database.default"), Shared: cfg.GetString("tenancy.shared_connection"),
+		Landlord: cfg.GetString("database.default"), Shared: placement.SharedConnection,
 		Connections:      map[string]database.Config{},
 		ConnectionErrors: map[string]error{},
-		Servers:          map[string]string{domain.MainServer: cfg.GetString("tenancy.shared_connection")},
+		Servers:          map[string]string{domain.MainServer: placement.SharedConnection},
 	}
-	for _, name := range coredatabase.ConnectionNames(cfg) {
+	// Configured application profiles keep precedence; generated placement
+	// profiles are available only in this diagnostic's in-memory catalogue.
+	names := coredatabase.ConnectionNames(cfg)
+	configured := map[string]bool{}
+	for _, name := range names {
+		configured[name] = true
+	}
+	for name := range placement.Connections {
+		if !configured[name] {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
 		if !diagnosticConnectionName.MatchString(name) {
 			options.ConnectionErrors[name] = errors.New("database configuration has an invalid connection name")
 			continue
 		}
-		profile, ok := coredatabase.ConnectionProfile(cfg, name)
+		var profile map[string]any
+		var ok bool
+		var source config.Config = cfg
+		if configured[name] {
+			profile, ok = coredatabase.ConnectionProfile(cfg, name)
+		} else {
+			profile, ok = placement.Connections[name]
+			source = diagnosticProfile{Config: cfg, prefix: "database.connections." + name + ".", values: profile}
+		}
 		if !ok {
 			options.ConnectionErrors[name] = errors.New("connection has no diagnostic configuration profile")
 			continue
@@ -67,18 +94,14 @@ func configuredRetainedInspector() (module.StoreInspector, error) {
 			options.ConnectionErrors[name] = errors.New("connection requires diagnostic_driver set to sqlite or postgres")
 			continue
 		}
-		metadata, err := diagnosticWriter(cfg, name, engine)
+		metadata, err := diagnosticWriter(source, name, engine)
 		if err != nil {
 			options.ConnectionErrors[name] = err
 			continue
 		}
 		options.Connections[name] = metadata
 	}
-	servers, ok := cfg.Get("tenancy.servers").([]map[string]string)
-	if !ok {
-		return nil, errors.New("tenant placement-server configuration is invalid")
-	}
-	for _, server := range servers {
+	for _, server := range placement.Servers {
 		if server["key"] == "" || !diagnosticConnectionName.MatchString(server["connection"]) {
 			return nil, errors.New("tenant placement-server configuration is invalid")
 		}
@@ -112,4 +135,65 @@ func diagnosticWriter(cfg config.Config, name, engine string) (metadata database
 	metadata = pool.Writers[0]
 	metadata.Dialector = nil
 	return metadata, nil
+}
+
+// diagnosticProfile gives the pinned driver its resolved, read-only profile
+// while retaining framework settings such as app.timezone. It is never used
+// for runtime configuration or provider registration.
+type diagnosticProfile struct {
+	config.Config
+	prefix string
+	values map[string]any
+}
+
+func (p diagnosticProfile) Get(key string, defaults ...any) any {
+	if field, ok := strings.CutPrefix(key, p.prefix); ok {
+		if value, found := p.values[field]; found {
+			return value
+		}
+		if len(defaults) > 0 {
+			return defaults[0]
+		}
+		return nil
+	}
+	return p.Config.Get(key, defaults...)
+}
+
+func (p diagnosticProfile) GetString(key string, defaults ...string) string {
+	if !strings.HasPrefix(key, p.prefix) {
+		return p.Config.GetString(key, defaults...)
+	}
+	if v := p.Get(key); v != nil {
+		return fmt.Sprint(v)
+	}
+	if len(defaults) > 0 {
+		return defaults[0]
+	}
+	return ""
+}
+
+func (p diagnosticProfile) GetInt(key string, defaults ...int) int {
+	if !strings.HasPrefix(key, p.prefix) {
+		return p.Config.GetInt(key, defaults...)
+	}
+	if n, err := strconv.Atoi(p.GetString(key)); err == nil {
+		return n
+	}
+	if len(defaults) > 0 {
+		return defaults[0]
+	}
+	return 0
+}
+
+func (p diagnosticProfile) GetBool(key string, defaults ...bool) bool {
+	if !strings.HasPrefix(key, p.prefix) {
+		return p.Config.GetBool(key, defaults...)
+	}
+	if b, err := strconv.ParseBool(p.GetString(key)); err == nil {
+		return b
+	}
+	if len(defaults) > 0 {
+		return defaults[0]
+	}
+	return false
 }

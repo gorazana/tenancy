@@ -19,6 +19,7 @@ import (
 
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/module"
+	tenancyconfig "github.com/gorazana/tenancy/config"
 )
 
 type diagnosticTestApp struct {
@@ -215,9 +216,20 @@ func TestRetainedDiagnosticInspectionReadsConfiguredServerWithoutConnecting(t *t
 	if _, err := inspector.InspectTables(t.Context(), module.TableRequest{Installation: []string{"archive_settings"}}); err == nil {
 		t.Fatal("missing diagnostic store was reported available")
 	}
-	profile, ok := coredatabase.ConnectionProfile(config, "tsrv_extra")
+	placement, err := tenancyconfig.Resolve(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, ok := placement.Connections["tsrv_extra"]
 	if !ok || profile["diagnostic_driver"] != "postgres" {
 		t.Fatal("configured server lacks explicit diagnostic engine metadata")
+	}
+	metadata, err := diagnosticWriter(diagnosticProfile{Config: config, prefix: "database.connections.tsrv_extra.", values: profile}, "tsrv_extra", "postgres")
+	if err != nil || metadata.Driver != "PostgreSQL" || metadata.Host != "example.invalid" || metadata.Port != 5432 || metadata.Username != "inspection" {
+		t.Fatal("resolved server profile did not materialize its diagnostic writer")
+	}
+	if config.Get("tenancy") != nil || coredatabase.HasConnection(config, "tsrv_extra") {
+		t.Fatal("passive inspection wrote to application configuration")
 	}
 	entries, err := os.ReadDir(directory)
 	if err != nil || len(entries) != 0 {
