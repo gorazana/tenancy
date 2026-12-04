@@ -16,6 +16,7 @@ import (
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
 	corejobs "github.com/gorazana/core/jobs"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/tenancy/http/controllers"
@@ -160,6 +161,25 @@ func TestMoveStartedFromThePageDispatchesRegisteredJob(t *testing.T) {
 		t.Fatalf("unexpected transfer handler: %T", definition.Handle)
 	}
 	jobContext := scope.WithActor(t.Context(), scope.Actor{ID: scope.ActorID(operator), Kind: scope.User})
+	if app.MakeGate().WithContext(jobContext).Allows("tenancy.databases.transfer", nil) {
+		t.Fatal("a restored actor without a credential must not authenticate at the request Gate")
+	}
+	zero := scope.WithActor(t.Context(), scope.Actor{Kind: scope.User})
+	if err := handle(zero, payload); errs.KindOf(err) != errs.Forbidden || connection() != "sqlite" {
+		t.Fatalf("zero requester was not permanently denied before transfer: %v", err)
+	}
+	if synthetic {
+		identity, _ := fixture.Synthetic(t)
+		// Removing the fixture principal removes all of its grants; the
+		// already-dispatched request must still be rejected by the checker.
+		identity.DeleteLandlord(operator)
+		if err := handle(jobContext, payload); errs.KindOf(err) != errs.Forbidden || connection() != "sqlite" {
+			t.Fatalf("revoked requester was not permanently denied before transfer: %v", err)
+		}
+		// Restore an active principal and its declared permissions for the
+		// success case, using exactly the existing fixture grant path.
+		fixture.LandlordRoute(t, app, "platform@example.test")
+	}
 	if err := handle(jobContext, payload); err != nil {
 		t.Fatal(err)
 	}

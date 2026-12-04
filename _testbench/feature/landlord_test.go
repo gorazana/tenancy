@@ -124,7 +124,7 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	}
 	page(path + "/edit")
 	// A blank identifier is derived from the name; an unknown database is refused.
-	derived := post("/admin/tenants", url.Values{"name": {"École Saint-Exupéry"}, "license_status": {"active"}, "storage": {"shared"}}).Get("Location")
+	derived := post("/admin/tenants", url.Values{"name": {"Ã‰cole Saint-ExupÃ©ry"}, "license_status": {"active"}, "storage": {"shared"}}).Get("Location")
 	if !strings.HasPrefix(derived, "/admin/tenants/") || !strings.Contains(page(derived), "ecole-saint-exupery") {
 		t.Fatalf("identifier was not derived from the name: %q", derived)
 	}
@@ -164,8 +164,8 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 		related[link.(map[string]any)["href"].(string)] = true
 	}
 	for href, owner := range map[string]string{"/admin/licensing/tiers": "licensing", "/admin/billing/plans": "billing"} {
-		if related[href] != featuretest.ModuleInstalled(owner) {
-			t.Fatalf("tiers related links = %v (%s installed: %v)", tenantPageProps(t, tiers)["related"], owner, featuretest.ModuleInstalled(owner))
+		if related[href] != featuretest.ModuleInstalled(app, owner) {
+			t.Fatalf("tiers related links = %v (%s installed: %v)", tenantPageProps(t, tiers)["related"], owner, featuretest.ModuleInstalled(app, owner))
 		}
 	}
 	if tenantPageProps(t, tiers)["drawer"].(map[string]any)["form"].(map[string]any)["name"] != "Standard" || tenantPageProps(t, tiers)["drawer"].(map[string]any)["action"] != tierURL {
@@ -402,8 +402,8 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	if tenantPageProps(t, transferPage)["database"].(map[string]any)["destination"] != "new" || tenantPageProps(t, transferPage)["isolated"] != false || strings.Contains(transferPage, "tdb_") {
 		t.Fatal("a shared tenant was not offered just a new isolated database")
 	}
-	// Shared → isolated: a new database named by a random ID is created for the
-	// tenant (its owner account moves with it). Isolated → shared deletes it.
+	// Shared â†’ isolated: a new database named by a random ID is created for the
+	// tenant (its owner account moves with it). Isolated â†’ shared deletes it.
 	databases := os.Getenv("TENANT_DATABASE_DIRECTORY")
 	recorded := func() []string {
 		t.Helper()
