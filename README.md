@@ -29,7 +29,7 @@ licences, operator access, tenant storage and journaled database moves.
 
 ## Go facade
 
-Import `github.com/gorazana/tenancy/facades` and call `facades.Manager()` in a booted app. The accessor resolves `tenancy.manager` and returns the applicationâ€™s `*storage.Manager` and an error.
+Import `github.com/gorazana/tenancy/facades` and call `facades.Manager()` in a booted app. The accessor resolves `tenancy.manager` and returns the application’s `*storage.Manager` and an error.
 
 ## Contents
 
@@ -255,7 +255,7 @@ isolated database).
   registered at boot.
 - **Deleted, never reused.** After a tenant has moved out of its isolated
   database and the move has completed, the database is deleted (the SQLite
-  file and its journal files, or `DROP DATABASE â€¦ WITH (FORCE)`). A database
+  file and its journal files, or `DROP DATABASE … WITH (FORCE)`). A database
   created for a move that never started is deleted too. Deletion applies only
   to databases in the registry, only when no tenant holds them, and only after
   checking that no tenant rows remain. Reuse would leave an earlier tenant's
@@ -781,7 +781,7 @@ dedicated session for each running tenant callback or transfer.
   without asking for capacity, so a full budget cannot deadlock them. Always
   pass that context to work done under the lock; a nested acquisition without
   it counts as a new holder.
-- Size PostgreSQL `max_connections` above processes Ã— budget plus the query
+- Size PostgreSQL `max_connections` above processes × budget plus the query
   pools.
 
 **Waits and fairness.**
@@ -847,8 +847,8 @@ narrows every connection it resolves, except the shared connection and
 **Sizing.** Per process, PostgreSQL sees at most:
 
 ```text
-S Ã— DB_MAX_OPEN_CONNS + TENANT_LOCK_CONNECTIONS + TENANT_LOCK_BACKGROUND_CONNECTIONS
-  + (isolated tenants + open tsrv_*/backup_verify_* pools) Ã— TENANT_DB_MAX_OPEN_CONNS
+S × DB_MAX_OPEN_CONNS + TENANT_LOCK_CONNECTIONS + TENANT_LOCK_BACKGROUND_CONNECTIONS
+  + (isolated tenants + open tsrv_*/backup_verify_* pools) × TENANT_DB_MAX_OPEN_CONNS
 ```
 
 S is the number of distinct Goravel-sized connections: 1 when
@@ -863,10 +863,10 @@ In practice every tenant data path runs under a lock session, so only about
 connection per isolated tenant used in the last five minutes. Keep:
 
 ```text
-max_connections â‰¥ processes Ã— (S Ã— DB_MAX_OPEN_CONNS + TENANT_LOCK_CONNECTIONS
+max_connections ≥ processes × (S × DB_MAX_OPEN_CONNS + TENANT_LOCK_CONNECTIONS
                  + TENANT_LOCK_BACKGROUND_CONNECTIONS
-                 + min(N Ã— TENANT_DB_MAX_OPEN_CONNS,
-                       TENANT_LOCK_CONNECTIONS Ã— k + N Ã— TENANT_DB_MAX_IDLE_CONNS))
+                 + min(N × TENANT_DB_MAX_OPEN_CONNS,
+                       TENANT_LOCK_CONNECTIONS × k + N × TENANT_DB_MAX_IDLE_CONNS))
                  + superuser_reserved_connections (3) + operator headroom (~10)
 ```
 
@@ -885,20 +885,20 @@ search, which runs at most that many providers at once, inline ones included.
   up to `SEARCH_CONCURRENCY` extra connections can be in use (more if a
   provider ignores its context).
 - Keep `SEARCH_CONCURRENCY` below `TENANT_DB_MAX_OPEN_CONNS`. If you raise it,
-  raise the pool too. Size with k â‰ˆ `SEARCH_CONCURRENCY`, or
-  k â‰ˆ 2 Ã— `SEARCH_CONCURRENCY` for the worst case on a slow database.
+  raise the pool too. Size with k ≈ `SEARCH_CONCURRENCY`, or
+  k ≈ 2 × `SEARCH_CONCURRENCY` for the worst case on a slow database.
 
 **Worked example:** one process, 30 isolated tenants on the main server.
 
-- With the old limits the ceiling was 100 + 50 + 30 Ã— 100 = 3,150; a load
+- With the old limits the ceiling was 100 + 50 + 30 × 100 = 3,150; a load
   test held 74 connections at 10 users and 96 at 50, exhausting
   `max_connections = 100`.
-- Now the ceiling is 20 + 20 + 30 Ã— 4 = 160. The practical peak is about
+- Now the ceiling is 20 + 20 + 30 × 4 = 160. The practical peak is about
   20 (landlord) + 20 (locks) + 50 (20 busy + 30 idle isolated) = 90.
 - One process therefore needs about 103 with reserve and headroom: raise
   `max_connections` to about 120, or set `TENANT_DB_MAX_IDLE_CONNS=0` (saves
   up to 30, at the cost of reconnect latency).
-- Web plus worker needs about 2 Ã— 90 + 13 = 193: raise `max_connections`, put
+- Web plus worker needs about 2 × 90 + 13 = 193: raise `max_connections`, put
   the query pools behind PgBouncer, or give the worker smaller values (for
   example `DB_MAX_OPEN_CONNS=10`, `TENANT_LOCK_CONNECTIONS=10`).
 - Up to 12 isolated tenants keep even the ceiling under 100 for one process
@@ -1230,7 +1230,8 @@ Pool, lock and PgBouncer details are in
 
 Keep the migration factory in the owning module and register its result from
 the provider's `Register` through its owner registrar. Declare table names in the
-module's schema-2 manifest `storage.scoped`, parents before children. Migrations
+module's schema-2 manifest `storage.scoped`, parents before children. For the module key
+`records`, the example declares `records_items`. Migrations
 run in module dependency and contribution order.
 
 ```go
@@ -1246,10 +1247,10 @@ func CreateRecordTables() database.ScopedMigration {
 	return database.ScopedMigration{
 		Signature: "20261109000000_create_records",
 		Up: func(_ context.Context, target schema.Schema) error {
-			if target.HasTable("records") {
+			if target.HasTable("records_items") {
 				return nil
 			}
-			return target.Create("records", func(table schema.Blueprint) {
+			return target.Create("records_items", func(table schema.Blueprint) {
 				table.UnsignedBigInteger("tenant_id")
 				table.UnsignedBigInteger("id")
 				table.String("name", 200)
@@ -1467,4 +1468,4 @@ A moved `main` requires a new workflow run for its current commit.
 - [Module lifecycle](https://github.com/gorazana/core/blob/main/module/README.md)
 - [Known limitations](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/docs/known-limitations.md)
 
-List pagination uses the shared workspace page-size choices (10, 25, 50, 100) and remembers the accountâ€™s choice where the list supports pagination.
+List pagination uses the shared workspace page-size choices (10, 25, 50, 100) and remembers the account’s choice where the list supports pagination.
