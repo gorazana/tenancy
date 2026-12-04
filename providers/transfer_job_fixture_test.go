@@ -6,15 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	frameworkaccess "github.com/goravel/framework/auth/access"
 	frameworkconfig "github.com/goravel/framework/config"
-	contractsaccess "github.com/goravel/framework/contracts/auth/access"
 	"github.com/goravel/framework/contracts/binding"
-	contractslog "github.com/goravel/framework/contracts/log"
 	"github.com/goravel/framework/foundation"
 
-	"github.com/gorazana/core/authz"
-	"github.com/gorazana/core/contracts/security"
+	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/jobs"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
@@ -34,7 +30,9 @@ func prepareTransferJob(t *testing.T) (*foundation.Application, *module.Registry
 	r := module.NewRegistry(core, tenancy)
 	module.Bind(app, r)
 	r.Providers(cfg)
-	jobs.Jobs.Add(module.For(app, "tenancy"), transferJob(app))
+	fixture := &transferCheckerFixture{}
+	app.Instance(corecontracts.PermissionCheckerBinding, fixture)
+	jobs.Jobs.Add(module.For(app, "tenancy"), transferJob(app, fixture))
 	return app, r
 }
 
@@ -71,27 +69,24 @@ func (g *transferGrants) Allows(ctx context.Context, actor uint, permission stri
 	return g.allow && actor == 41 && scope.From(ctx).Tenant == 0 && permission == "tenancy.databases.transfer", g.err
 }
 
-type transferLog struct{ contractslog.Log }
+type transferCheckerFixture struct {
+	grants *transferGrants
+}
 
-func (l *transferLog) WithContext(context.Context) contractslog.Log { return l }
-func (*transferLog) Warningf(string, ...any)                        {}
-func (*transferLog) Errorf(string, ...any)                          {}
-
-// This explicit test identity isolates the admitted handler and owner journal.
-// The held restored-actor diagnostic uses the installed CurrentIdentity and
-// LandlordUserID instead; it does not substitute this test identity.
-func allowTransfer(t *testing.T, app *foundation.Application, grants *transferGrants, before func(context.Context, string, map[string]any) contractsaccess.Response) {
-	t.Helper()
-	gate := frameworkaccess.NewGate(t.Context())
-	if before != nil {
-		gate.Before(before)
+func (f *transferCheckerFixture) Allows(ctx context.Context, actor uint, permission string) (bool, error) {
+	if f.grants == nil {
+		return false, nil
 	}
-	app.Instance(binding.Gate, gate)
-	if err := authz.RegisterPermissions(app, gate, "tenancy", []security.Permission{
-		{Name: "tenancy.databases.transfer", Available: security.InstallationOnly},
-	}, func(ctx context.Context) (uint, error) { return uint(scope.From(ctx).Actor.ID), nil }, grants, &transferLog{}); err != nil {
+	return f.grants.Allows(ctx, actor, permission)
+}
+
+func allowTransfer(t *testing.T, app *foundation.Application, grants *transferGrants) {
+	t.Helper()
+	fixture, err := makeService[*transferCheckerFixture](app, corecontracts.PermissionCheckerBinding)
+	if err != nil {
 		t.Fatal(err)
 	}
+	fixture.grants = grants
 }
 
 func transferActor(t *testing.T) context.Context {

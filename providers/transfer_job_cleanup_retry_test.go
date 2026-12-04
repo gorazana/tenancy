@@ -16,7 +16,7 @@ func TestTransferHandlerRetriesPersistedCleanupWithoutRecopying(t *testing.T) {
 	for _, entry := range []string{"resume", "move"} {
 		t.Run(entry, func(t *testing.T) {
 			app, r := transferJobApp(t)
-			allowTransfer(t, app, &transferGrants{allow: true}, nil)
+			allowTransfer(t, app, &transferGrants{allow: true})
 			journal, storage, locks, databases := transferStorageFixture(t)
 			app.Instance(DatabasesBinding, databases)
 			failure := errors.New("private cleanup record unavailable")

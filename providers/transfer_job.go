@@ -5,25 +5,21 @@ import (
 	"errors"
 	"time"
 
-	contractsaccess "github.com/goravel/framework/contracts/auth/access"
-	"github.com/goravel/framework/contracts/binding"
 	"github.com/goravel/framework/contracts/foundation"
 
-	coredatabase "github.com/gorazana/core/database"
+	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/jobs"
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/kernel/scope"
-	"github.com/gorazana/core/module"
-	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/usecases"
 )
 
-func transferJob(app foundation.Application) jobs.Definition {
+func transferJob(app foundation.Application, checker corecontracts.PermissionChecker) jobs.Definition {
 	return jobs.Definition{
 		Name: usecases.TransferJob, Timeout: 6 * time.Hour, MaxAttempts: 3,
 		Backoff: time.Minute, Unique: true,
 		Handle: jobs.Handler(func(ctx context.Context, move usecases.TransferPayload) error {
-			if err := requireTransferPermission(app, ctx); err != nil {
+			if err := requireTransferPermission(checker, ctx); err != nil {
 				return err
 			}
 			return runTransfer(app, ctx, move)
@@ -31,51 +27,23 @@ func transferJob(app foundation.Application) jobs.Definition {
 	}
 }
 
-func requireTransferPermission(app foundation.Application, ctx context.Context) (err error) {
-	defer func() {
-		if failure := recover(); failure != nil {
-			cause, _ := failure.(error)
-			err = transferUnavailable(cause)
+// Jobs carry the actor restored by the runner. Do not authenticate that actor
+// as an HTTP request, or ask the request Gate to manufacture an identity.
+func requireTransferPermission(checker corecontracts.PermissionChecker, ctx context.Context) error {
+	actor := scope.From(ctx).Actor
+	if actor.Kind != scope.System {
+		if actor.ID == 0 {
+			return errs.New(errs.Forbidden, "tenancy.transfer.permission_revoked", "")
 		}
-	}()
-	if ctx == nil || scope.From(ctx).Actor.ID == 0 || scope.From(ctx).Tenant != 0 {
-		return transferForbidden()
+		allowed, err := checker.Allows(ctx, uint(actor.ID), "tenancy.databases.transfer")
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return errs.New(errs.Forbidden, "tenancy.transfer.permission_revoked", "")
+		}
 	}
-	if err := ctx.Err(); err != nil {
-		return transferRuntimeError(err)
-	}
-	if err := coredatabase.FailuresFrom(ctx).Err(); err != nil {
-		return transferRuntimeError(err)
-	}
-	registry, err := module.Of(app)
-	if err != nil {
-		return err
-	}
-	if _, err := registry.Observe(); err != nil {
-		return transferUnavailable(err)
-	}
-	if !registry.Enabled(ctx, "tenancy") {
-		return transferForbidden()
-	}
-	gate, err := makeService[contractsaccess.Gate](app, binding.Gate)
-	if err != nil {
-		return transferUnavailable(err)
-	}
-	gateContext := ctx
-	if coredatabase.FailuresFrom(gateContext) == nil {
-		gateContext, _ = coredatabase.WithRequestFailures(gateContext)
-	}
-	allowed := gate.WithContext(gateContext).Allows("tenancy.databases.transfer", nil)
-	if err := gateContext.Err(); err != nil {
-		return transferRuntimeError(err)
-	}
-	if err := coredatabase.FailuresFrom(gateContext).Err(); err != nil {
-		return transferRuntimeError(err)
-	}
-	if !allowed {
-		return transferForbidden()
-	}
-	return nil
+	return ctx.Err()
 }
 
 func runTransfer(app foundation.Application, ctx context.Context, move usecases.TransferPayload) (err error) {
@@ -112,10 +80,6 @@ func transferRuntimeError(err error) *errs.Error {
 		return typed
 	}
 	return errs.Wrap(err, errs.KindOf(err), errs.CodeOf(err))
-}
-
-func transferForbidden() *errs.Error {
-	return errs.Wrap(domain.ErrForbidden, errs.Forbidden, "tenancy.transfer.forbidden")
 }
 
 func transferUnavailable(cause error) *errs.Error {

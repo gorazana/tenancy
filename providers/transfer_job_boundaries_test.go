@@ -13,12 +13,12 @@ import (
 	"github.com/gorazana/tenancy/usecases"
 )
 
-func TestTransferHandlerUsesItsApplicationsGateAndDatabase(t *testing.T) {
+func TestTransferHandlerUsesItsApplicationsCheckerAndDatabase(t *testing.T) {
 	first, firstRegistry := transferJobApp(t)
 	second, secondRegistry := transferJobApp(t)
 	firstGrants, secondGrants := &transferGrants{allow: true}, &transferGrants{}
-	allowTransfer(t, first, firstGrants, nil)
-	allowTransfer(t, second, secondGrants, nil)
+	allowTransfer(t, first, firstGrants)
+	allowTransfer(t, second, secondGrants)
 	journal, storage, _, databases := transferStorageFixture(t)
 	first.Instance(DatabasesBinding, databases)
 	secondReads := 0
@@ -53,7 +53,7 @@ func TestTransferRejectsUnknownDestinationWithoutChangingJournal(t *testing.T) {
 	} {
 		t.Run(payload.Destination+payload.Connection, func(t *testing.T) {
 			app, r := transferJobApp(t)
-			allowTransfer(t, app, &transferGrants{allow: true}, nil)
+			allowTransfer(t, app, &transferGrants{allow: true})
 			journal, storage, locks, databases := transferStorageFixture(t)
 			app.Instance(DatabasesBinding, databases)
 			err := registeredTransfer(t, r)(transferActor(t), payload)
@@ -72,7 +72,7 @@ func TestTransferDatabaseResolutionFailuresRetainCompleteCauses(t *testing.T) {
 	for _, name := range []string{"missing", "wrong type", "typed nil", "failure", "panic"} {
 		t.Run(name, func(t *testing.T) {
 			app, r := transferJobApp(t)
-			allowTransfer(t, app, &transferGrants{allow: true}, nil)
+			allowTransfer(t, app, &transferGrants{allow: true})
 			var want error
 			switch name {
 			case "wrong type":
@@ -101,7 +101,7 @@ func TestTransferPreservesDirectTypedRequestFailureIdentity(t *testing.T) {
 	// The direct typed-error identity is part of the runtime boundary contract.
 	failure := errs.New(errs.Unavailable, "sample.marked_failure", "")
 	grants := &transferGrants{allow: true, err: failure}
-	allowTransfer(t, app, grants, nil)
+	allowTransfer(t, app, grants)
 	if got := registeredTransfer(t, r)(transferActor(t), usecases.TransferPayload{Tenant: 7}); got != failure {
 		t.Fatalf("direct typed permission failure was replaced: %v", got)
 	}

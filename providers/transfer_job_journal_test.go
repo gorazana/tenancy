@@ -15,7 +15,7 @@ import (
 
 func TestTransferRegisteredHandlerPersistsOwnerJournalAndReturnsNil(t *testing.T) {
 	app, r := transferJobApp(t)
-	allowTransfer(t, app, &transferGrants{allow: true}, nil)
+	allowTransfer(t, app, &transferGrants{allow: true})
 	journal, storage, locks, databases := transferStorageFixture(t)
 	app.Instance(DatabasesBinding, databases)
 	handle := registeredTransfer(t, r)
@@ -39,7 +39,7 @@ func TestTransferJournalWriteFailuresReturnCauseAndRetainActualState(t *testing.
 	for _, name := range []string{"start", "cutover", "clear"} {
 		t.Run(name, func(t *testing.T) {
 			app, r := transferJobApp(t)
-			allowTransfer(t, app, &transferGrants{allow: true}, nil)
+			allowTransfer(t, app, &transferGrants{allow: true})
 			journal, storage, locks, databases := transferStorageFixture(t)
 			app.Instance(DatabasesBinding, databases)
 			cause := errors.New("private journal write detail")
@@ -75,7 +75,7 @@ func TestTransferJournalWriteFailuresReturnCauseAndRetainActualState(t *testing.
 
 func TestTransferCopyFailureResumesWithoutCrossingTenant(t *testing.T) {
 	app, r := transferJobApp(t)
-	allowTransfer(t, app, &transferGrants{allow: true}, nil)
+	allowTransfer(t, app, &transferGrants{allow: true})
 	journal, storage, locks, databases := transferStorageFixture(t)
 	app.Instance(DatabasesBinding, databases)
 	storage.copyErr = errors.New("private interrupted copy")
@@ -101,7 +101,7 @@ func TestTransferCopyFailureResumesWithoutCrossingTenant(t *testing.T) {
 
 func TestTransferCancellationDuringCopyKeepsCauseAndSource(t *testing.T) {
 	app, r := transferJobApp(t)
-	allowTransfer(t, app, &transferGrants{allow: true}, nil)
+	allowTransfer(t, app, &transferGrants{allow: true})
 	journal, storage, locks, databases := transferStorageFixture(t)
 	app.Instance(DatabasesBinding, databases)
 	ctx, cancel := context.WithCancel(transferActor(t))

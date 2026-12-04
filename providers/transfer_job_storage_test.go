@@ -154,8 +154,15 @@ func transferStorageFixture(t *testing.T) (*transferJournal, *transferStore, *tr
 	}
 	pool.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = pool.Close() })
-	if err := db.AutoMigrate(&entities.Tenant{}, &entities.Tier{}, &entities.DatabaseClaim{}, &entities.RestoreClaim{}); err != nil {
-		t.Fatal(err)
+	for _, query := range []string{
+		`CREATE TABLE tenants (id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,slug TEXT NOT NULL UNIQUE,status TEXT NOT NULL,connection TEXT NOT NULL,version INTEGER NOT NULL,pending_connection TEXT NOT NULL DEFAULT '',cleanup_connection TEXT NOT NULL DEFAULT '',tier_code TEXT NOT NULL DEFAULT '',license_status TEXT NOT NULL DEFAULT 'active',license_starts_at DATETIME NULL,license_ends_at DATETIME NULL,archived_at DATETIME NULL,purpose TEXT NOT NULL DEFAULT '')`,
+		`CREATE TABLE tenant_tiers (code TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,active BOOLEAN NOT NULL)`,
+		`CREATE TABLE tenant_database_claims (connection TEXT PRIMARY KEY,tenant_id INTEGER NOT NULL REFERENCES tenants(id))`,
+		`CREATE TABLE tenant_restore_claims (tenant_id INTEGER PRIMARY KEY REFERENCES tenants(id),operation_id TEXT NOT NULL,claimed_at INTEGER NOT NULL)`,
+	} {
+		if _, err := pool.Exec(query); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, tenant := range []entities.Tenant{
 		{ID: 7, Name: "Moving", Slug: "moving", Status: domain.StatusActive, Connection: "shared", Version: 1, LicenseStatus: domain.LicenseActive},
