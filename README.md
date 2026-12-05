@@ -83,6 +83,7 @@ account, and migrate the tenant store:
 
 ```bash
 go run . artisan migrate
+go run . artisan modules:apply
 go run . artisan db:seed
 go run . artisan tenant:create --name "Acme" --slug acme \
   --domain acme.localhost --owner-email admin@example.test   # = AUTH_SEED_EMAIL
@@ -1102,11 +1103,12 @@ Tenant settings (`/api/settings`) belong to the
 
 ## Permissions
 
-Landlord permissions are declared in `permissions.go` and seeded by
-`TenancyPermissionSeeder` (entry point `TenancyDatabaseSeeder`, catalogue
-owner `tenancy`). The installed provider owns permission storage and account
-grants. Defender seeds the initial administrator with explicit grants after
-the catalogues are installed.
+Landlord permissions are declared in `permissions.go`. Core's
+`modules:apply` materializes them under owner `tenancy` after migration, before
+role seeding. The installed identity provider owns permission storage and
+account grants. Defender seeds the administrator with explicit grants only
+when role seeding is requested. An ordinary package upgrade adds catalogue
+rows without granting them.
 
 | Name | Meaning |
 | --- | --- |

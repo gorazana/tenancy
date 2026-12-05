@@ -166,6 +166,9 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 	if err := (&landlordmigrations.AddTenantPurpose{}).Up(); err != nil {
 		t.Fatal(err)
 	}
+	if err := app.MakeArtisan().Call(fixture.InstallModulesCommand(t, app)); err != nil {
+		t.Fatal(err)
+	}
 	if err := app.MakeArtisan().Call("db:seed"); err != nil {
 		t.Fatal(err)
 	}

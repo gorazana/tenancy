@@ -47,7 +47,7 @@ func TestMoveStartedFromThePageDispatchesRegisteredJob(t *testing.T) {
 	}
 	app := fixture.Boot(t)
 	fixture.InstallLocalisation(t, app)
-	for _, command := range []string{"migrate", "db:seed"} {
+	for _, command := range []string{"migrate", fixture.InstallModulesCommand(t, app), "db:seed"} {
 		if err := app.MakeArtisan().Call(command); err != nil {
 			t.Fatal(command, err)
 		}

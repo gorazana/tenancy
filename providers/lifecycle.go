@@ -12,7 +12,6 @@ import (
 	"github.com/gorazana/tenancy/console"
 	migrations "github.com/gorazana/tenancy/database/migrations/landlord"
 	scopedmigrations "github.com/gorazana/tenancy/database/migrations/scoped"
-	"github.com/gorazana/tenancy/database/seeders"
 	"github.com/gorazana/tenancy/usecases"
 )
 
@@ -20,8 +19,6 @@ func (p *TenancyProvider) registerLifecycle(app foundation.Application) {
 	registrar := module.For(app, "tenancy")
 	coredatabase.Migrations.Add(registrar, &migrations.CreateLandlordTenancyTables{}, &migrations.AddLandlordAdministrationMetadata{}, &migrations.CreateTenantProfiles{}, &migrations.CreateTenantDatabases{}, &migrations.AddTenantDatabaseServers{}, &migrations.AddTenantPrimaryDomains{}, &migrations.CreateTenantRestoreClaims{}, &migrations.AddTenantPurpose{}, &migrations.DetachLandlordAccounts{}, &migrations.RenameProfileWorkspace{})
 	coredatabase.ScopedMigrations.Add(registrar, coredatabase.ScopedMigration{Signature: "20261205000100_rename_member_profile_workspace", Up: scopedmigrations.RenameProfileWorkspace})
-	coredatabase.Seeders.Add(registrar, &seeders.PermissionSeeder{Definitions: p.Permissions})
-	coredatabase.Seeders.Add(registrar, &seeders.DatabaseSeeder{Permissions: p.Permissions})
 	coreconsole.Commands.Add(registrar, &console.Migrate{}, &console.Transfer{}, &console.Databases{}, &console.Create{}, &console.Permissions{})
 	pipeline.Routes.Add(registrar, p.Routes...)
 	audit.Types.Add(registrar, usecases.AuditTypes...)
