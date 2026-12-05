@@ -15,7 +15,7 @@ import (
 	"github.com/gorazana/tenancy/usecases"
 )
 
-const ProfileWorkspaceKey = "tenant-profile"
+const ProfileWorkspaceKey = "tenancy-profile"
 const selfProfilePath = "/settings/profile"
 const selfProfileNamespace = "tenant_profile"
 
