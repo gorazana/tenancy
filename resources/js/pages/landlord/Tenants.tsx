@@ -133,7 +133,7 @@ function Directory(props: TenantsPage) {
     },
   ]
   return (
-    <div data-ui-guide="tenancy.domain.choose" className="ui-ws-page">
+    <div className="ui-ws-page">
       <PageHeader
         glyph="tenant"
         tone="secondary"
@@ -160,7 +160,7 @@ function Directory(props: TenantsPage) {
           tone={props.database_alerts.tone === 'danger' ? 'danger' : 'warning'}
         />
       )}
-      <section data-ui-guide="tenancy.owner.choose" className="ui-data">
+      <section className="ui-data">
         <h2 className="ui-sr-only" id="tenants-heading">
           {t('tenancy.tenant_directory')}
         </h2>

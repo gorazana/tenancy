@@ -16,11 +16,12 @@ import (
 
 	"github.com/goravel/framework/contracts/config"
 	"github.com/goravel/framework/contracts/database"
+	"github.com/goravel/framework/contracts/database/driver"
 	"github.com/goravel/framework/contracts/database/orm"
 	"github.com/goravel/framework/contracts/database/schema"
-	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/kernel/errs"
+	"github.com/gorazana/core/module"
 )
 
 type Manager struct {
@@ -29,9 +30,9 @@ type Manager struct {
 	schema     schema.Schema
 	config     config.Config
 	shared     string
-	migrations []corecontracts.TenantMigration
-	tables     []corecontracts.TenantTableDefinition
-	byName     map[string]corecontracts.TenantTableDefinition
+	migrations []ownedMigration
+	tables     []string
+	byName     map[string]string
 	// retired lists tenant tables of removed modules, parents first. They
 	// have no migration: a store may hold them or not (retired.go).
 	retired    []string
@@ -111,53 +112,89 @@ func (m *Manager) DeclareLandlord(names ...string) error {
 	return nil
 }
 
-func NewManager(database orm.Orm, schemas schema.Schema, cfg config.Config, migrations []corecontracts.TenantMigration) (*Manager, error) {
+type ownedMigration struct {
+	coredatabase.ScopedMigration
+	owner string
+}
+
+// NewManager reads only the owning application's declared tables and scoped
+// migration contributions. Column/key metadata belongs to the selected store.
+func NewManager(database orm.Orm, schemas schema.Schema, cfg config.Config, registry *module.Registry) (*Manager, error) {
+	if err := registry.Err(); err != nil {
+		return nil, err
+	}
+	m, err := newManager(database, schemas, cfg)
+	if err != nil {
+		return nil, err
+	}
+	installation := map[string]string{}
+	signatures := map[string]bool{}
+	for _, mod := range registry.Modules() {
+		manifest := mod.Manifest()
+		for _, name := range manifest.Storage.Scoped {
+			if !identifier.MatchString(name) || reserved[name] || m.byName[name] != "" || installation[name] != "" {
+				return nil, fmt.Errorf("invalid or duplicate tenant table %q", name)
+			}
+			m.tables = append(m.tables, name)
+			m.byName[name] = manifest.Key
+		}
+		for _, name := range manifest.Storage.Installation {
+			if m.byName[name] != "" || installation[name] != "" {
+				return nil, fmt.Errorf("duplicate installation table %q", name)
+			}
+			installation[name] = manifest.Key
+			if err := m.DeclareLandlord(name); err != nil {
+				return nil, err
+			}
+		}
+		for _, migration := range coredatabase.ScopedMigrations.ByOwner(registry, manifest.Key) {
+			if migration.Signature == "" || signatures[migration.Signature] || migration.Up == nil {
+				return nil, fmt.Errorf("invalid or duplicate tenant migration %q", migration.Signature)
+			}
+			signatures[migration.Signature] = true
+			m.migrations = append(m.migrations, ownedMigration{migration, manifest.Key})
+		}
+	}
+	for _, retained := range coredatabase.RetainedData.All(registry) {
+		for _, name := range retained.Installation {
+			if retained.Purged {
+				continue
+			}
+			if owner := installation[name]; owner != "" && owner != retained.Module {
+				return nil, fmt.Errorf("retained installation table %q belongs to another module", name)
+			}
+			if err := m.DeclareLandlord(name); err != nil {
+				return nil, err
+			}
+		}
+		for _, name := range retained.Scoped {
+			if owner := m.byName[name]; owner != "" {
+				if owner != retained.Module {
+					return nil, fmt.Errorf("retained scoped table %q belongs to another module", name)
+				}
+				continue // reinstalled tables are active, and can be adopted.
+			}
+			if retained.Purged {
+				err = m.DeclarePurged(name)
+			} else {
+				err = m.DeclareRetired(name)
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return m, nil
+}
+
+func newManager(database orm.Orm, schemas schema.Schema, cfg config.Config) (*Manager, error) {
 	if database == nil || schemas == nil || cfg == nil {
 		return nil, errors.New("tenant database, schema and configuration are required")
 	}
-	m := &Manager{database: database, schema: schemas, config: cfg, shared: cfg.GetString("tenancy.shared_connection", cfg.GetString("database.default")), byName: map[string]corecontracts.TenantTableDefinition{}, tenantPool: PoolLimitsFrom(cfg), defaultName: cfg.GetString("database.default"),
+	m := &Manager{database: database, schema: schemas, config: cfg, shared: cfg.GetString("tenancy.shared_connection", cfg.GetString("database.default")), byName: map[string]string{}, tenantPool: PoolLimitsFrom(cfg), defaultName: cfg.GetString("database.default"),
 		flights: map[string]*connectionBuild{}, misses: newMissCache(MissTTLFrom(cfg), defaultMissSize)}
 	if err := m.validateConnection(m.shared); err != nil {
 		return nil, err
-	}
-	signatures := map[string]bool{}
-	for _, migration := range migrations {
-		if migration.Signature == "" || signatures[migration.Signature] || migration.Up == nil {
-			return nil, fmt.Errorf("invalid or duplicate tenant migration %q", migration.Signature)
-		}
-		signatures[migration.Signature] = true
-		migration.Tables = slices.Clone(migration.Tables)
-		for i, table := range migration.Tables {
-			if !identifier.MatchString(table.Name) || reserved[table.Name] {
-				return nil, fmt.Errorf("table %q is not a tenant-owned table", table.Name)
-			}
-			if _, exists := m.byName[table.Name]; exists {
-				return nil, fmt.Errorf("duplicate tenant table %q", table.Name)
-			}
-			columns := map[string]bool{}
-			for _, column := range table.Columns {
-				if !identifier.MatchString(column) || columns[column] {
-					return nil, fmt.Errorf("invalid column %q on %s", column, table.Name)
-				}
-				columns[column] = true
-			}
-			if !columns["tenant_id"] || len(table.PrimaryKey) == 0 {
-				return nil, fmt.Errorf("table %s needs tenant_id and a primary key", table.Name)
-			}
-			keys := map[string]bool{}
-			for _, column := range table.PrimaryKey {
-				if !columns[column] || keys[column] {
-					return nil, fmt.Errorf("invalid primary key on %s", table.Name)
-				}
-				keys[column] = true
-			}
-			table.Columns = slices.Clone(table.Columns)
-			table.PrimaryKey = slices.Clone(table.PrimaryKey)
-			migration.Tables[i] = table
-			m.tables = append(m.tables, table)
-			m.byName[table.Name] = table
-		}
-		m.migrations = append(m.migrations, migration)
 	}
 	locks, err := NewLocks(database, cfg.GetString("tenancy.lock_directory", filepath.Join("storage", "framework", "tenancy")), LockLimitsFrom(cfg))
 	if err != nil {
@@ -381,6 +418,7 @@ func (m *Manager) build(name string) (connection, error) {
 	// query owns the actual driver; naming configuration belongs to the
 	// named connection, rather than whichever ORM instance was cached first.
 	cfg.Driver = query.Driver()
+	cfg.Connection = name
 	cfg.Prefix = coredatabase.ConnectionString(m.config, name, "prefix")
 	cfg.Schema = coredatabase.ConnectionString(m.config, name, "schema")
 	if cfg.Driver != "SQLite" && cfg.Driver != "PostgreSQL" {
@@ -430,6 +468,8 @@ func (m *Manager) connectionSchema(name string) schema.Schema {
 // tenant migration on one schema (a disposable backup-verification store, or
 // the shared store while one exists) would otherwise see another schema's
 // table and skip creating its own.
+// Metadata reads use the same selected schema explicitly; the framework's
+// PostgreSQL grammar accepts schema.table and adds the connection prefix once.
 //
 // Orm reports this connection's own configuration. Goravel v1.18's cached
 // named connection returns the parent's dbConfig (see build), so a migration
@@ -442,10 +482,22 @@ type schemaScoped struct {
 }
 
 func (s schemaScoped) HasTable(table string) bool {
+	return s.Schema.HasTable(s.qualifiedTable(table))
+}
+
+func (s schemaScoped) GetColumns(table string) ([]driver.Column, error) {
+	return s.Schema.GetColumns(s.qualifiedTable(table))
+}
+
+func (s schemaScoped) GetIndexes(table string) ([]driver.Index, error) {
+	return s.Schema.GetIndexes(s.qualifiedTable(table))
+}
+
+func (s schemaScoped) qualifiedTable(table string) string {
 	if s.config.Driver == "PostgreSQL" && s.config.Schema != "" && !strings.Contains(table, ".") {
 		table = s.config.Schema + "." + table
 	}
-	return s.Schema.HasTable(table)
+	return table
 }
 
 func (s schemaScoped) Orm() orm.Orm { return configuredOrm{Orm: s.Schema.Orm(), config: s.config} }
@@ -519,11 +571,15 @@ func (m *Manager) Migrate(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	adoptingOwners := map[string]bool{}
+	for _, table := range adopting {
+		adoptingOwners[m.byName[table]] = true
+	}
 	for _, migration := range m.migrations {
 		var signature string
 		err = c.pool.QueryRowContext(ctx, "SELECT signature FROM "+c.table("tenant_migrations")+" WHERE signature = "+c.placeholder(1), migration.Signature).Scan(&signature)
 		recorded := err == nil
-		if recorded && !adopts(migration, adopting) {
+		if recorded && !adoptingOwners[migration.owner] {
 			continue
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -599,8 +655,7 @@ func (c connection) ensureIdentity(ctx context.Context) (string, error) {
 	return c.identityToken(ctx)
 }
 
-// verifyRegistry refuses partial table catalogues, including omitted columns,
-// so a transfer never silently leaves unregistered tenant data behind.
+// verifyRegistry refuses incomplete table inventories and unsafe ownership or keys.
 func (m *Manager) verifyRegistry(ctx context.Context, c connection) error {
 	var tables []string
 	if c.config.Driver == "SQLite" {
@@ -656,10 +711,10 @@ func (m *Manager) verifyRegistry(ctx context.Context, c connection) error {
 		if !slices.Contains(actual, "tenant_id") {
 			continue
 		}
-		table, ok := m.byName[name]
+		_, ok := m.byName[name]
 		if !ok {
 			if !m.retiredSet[name] {
-				if base, aside := strings.CutSuffix(name, retainedAside); aside && (m.retiredSet[base] || m.byName[base].Name != "") {
+				if base, aside := strings.CutSuffix(name, retainedAside); aside && (m.retiredSet[base] || m.byName[base] != "") {
 					return fmt.Errorf("tenant table %s is the retained copy of %s set aside by an adoption that stopped: run tenant:migrate to finish or undo it", name, base)
 				}
 				return fmt.Errorf("tenant table %s is missing from the migration registry: no installed module declares it. "+
@@ -674,28 +729,16 @@ func (m *Manager) verifyRegistry(ctx context.Context, c connection) error {
 			continue
 		}
 		found[name] = true
-		if len(actual) != len(table.Columns) {
-			return fmt.Errorf("tenant table %s has columns missing from its registry", name)
-		}
-		for _, column := range actual {
-			if !slices.Contains(table.Columns, column) {
-				return fmt.Errorf("tenant column %s.%s is unregistered", name, column)
-			}
-		}
-		keys, err := c.primaryKeys(ctx, physical)
-		if err != nil {
+		if _, err := m.activeTable(ctx, c, name); err != nil {
 			return err
-		}
-		if !slices.Equal(keys, table.PrimaryKey) {
-			return fmt.Errorf("tenant table %s primary key differs from its registry", name)
 		}
 		if err := m.verifyForeignKeys(ctx, c, physical, false); err != nil {
 			return err
 		}
 	}
 	for _, table := range m.tables {
-		if !found[table.Name] {
-			return fmt.Errorf("tenant table %s is absent or missing tenant_id", table.Name)
+		if !found[table] {
+			return fmt.Errorf("tenant table %s is absent or missing tenant_id", table)
 		}
 	}
 	return nil

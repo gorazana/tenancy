@@ -15,7 +15,7 @@ import (
 	"github.com/gorazana/tenancy/usecases"
 )
 
-const ProfileWorkspaceKey = "tenant-profile"
+const ProfileWorkspaceKey = "tenancy-profile"
 const selfProfilePath = "/settings/profile"
 const selfProfileNamespace = "tenant_profile"
 
@@ -29,7 +29,7 @@ func (*SelfProfileController) authorize(ctx contractshttp.Context, ability strin
 		return corehttp.NotFoundResponse(ctx)
 	}
 	if _, err := corehttp.UserID(ctx); err != nil {
-		return corehttp.UnauthorizedResponse(ctx, corehttp.ResponseOptions{Redirect: "/login", Namespace: "auth"})
+		return unauthenticatedResponse(ctx)
 	}
 	if !facades.Gate(ctx).Allows(ability, nil) {
 		return corehttp.ForbiddenResponse(ctx)

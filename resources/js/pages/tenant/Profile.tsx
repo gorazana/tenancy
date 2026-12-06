@@ -5,9 +5,7 @@ import { TenantProfile } from '../../components/TenantProfile'
 
 export default function Profile(page: SelfProfilePage) {
   return <div className="ui-ws-page">
-    <div data-ui-guide="tenancy.branding.review">
-      <DataHead title={page.name} description={t('tenancy.profile')} />
-    </div>
+    <DataHead title={page.name} description={t('tenancy.profile')} />
     <TenantProfile page={page} />
   </div>
 }

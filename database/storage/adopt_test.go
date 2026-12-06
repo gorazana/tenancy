@@ -130,8 +130,6 @@ func TestAdoptionConvertsCopyTypesOnPostgreSQL(t *testing.T) {
 		}
 		return original(ctx, s)
 	}
-	manager.tables[0].Columns = []string{"tenant_id", "id", "value", "owner_id", "meta", "ref"}
-	manager.byName["notes"] = manager.tables[0]
 
 	setup("(1,1,'kept',NULL,NULL,NULL),(1,2,'full','42','{\"k\": 1}','8f2b6c1e-0d5a-4c1b-9a0e-3f1b2c3d4e5f')")
 	if err := manager.Migrate(ctx, "isolated"); err != nil {
@@ -176,7 +174,7 @@ func TestRemovedAgainAfterAStoppedAdoption(t *testing.T) {
 		t.Fatalf("the aside copy is not explained: %v", err)
 	}
 	// module:remove again: notes is no longer registered, it is retired.
-	removed, err := NewManager(f.orm, &testSchema{orm: f.orm}, f.config, nil)
+	removed, err := NewManager(f.orm, &testSchema{orm: f.orm}, f.config, fixtureRegistry(t, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

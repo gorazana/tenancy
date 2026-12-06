@@ -1,24 +1,39 @@
 package providers
 
 import (
-	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/http/pipeline"
 	"github.com/gorazana/tenancy/http/props"
 	"github.com/gorazana/tenancy/http/requests"
 )
 
-func apiOperations() []module.APIOperation {
-	errors := []module.APIError{{Status: 401, Description: "Authentication required"}, {Status: 403, Description: "Permission denied"}, {Status: 404, Description: "Tenant or realm not found"}, {Status: 409, Description: "Tenant state conflict"}, {Status: 422, Description: "Invalid request"}, {Status: 500, Description: "Internal server error"}, {Status: 503, Description: "Tenant storage temporarily unavailable"}}
-	return []module.APIOperation{
-		module.APIOperation{Method: "GET", Path: "/api/admin/tenants", OperationID: "tenancy.tenants.index", Summary: "List tenants with their domains", Response: props.APITenants{}, Ability: "tenancy.tenants.view", Errors: errors},
-		module.APIOperation{Method: "POST", Path: "/api/admin/tenants", OperationID: "tenancy.tenants.create", Summary: "Create a tenant", Request: requests.Create{}, Response: props.APICreatedTenant{}, Status: 201, Ability: "tenancy.tenants.create", Errors: errors},
-		module.APIOperation{Method: "GET", Path: "/api/admin/tenants/{id}", OperationID: "tenancy.tenants.show", Summary: "Read a tenant with its domains", Response: props.APITenantRecord{}, Ability: "tenancy.tenants.view", Errors: errors},
-		module.APIOperation{Method: "POST", Path: "/api/admin/tenants/{id}/domains", OperationID: "tenancy.domains.create", Summary: "Assign an exact domain to a tenant", Request: requests.Domain{}, Status: 204, Ability: "tenancy.domains.create", Errors: errors},
-		module.APIOperation{Method: "POST", Path: "/api/admin/tenants/{id}/members", OperationID: "tenancy.members.create", Summary: "Associate a platform operator with a tenant", Request: requests.Member{}, Status: 204, Ability: "tenancy.members.create", Errors: errors},
-		module.APIOperation{Method: "PATCH", Path: "/api/admin/tenants/{id}/status", OperationID: "tenancy.tenants.status", Summary: "Change tenant status", Request: requests.Status{}, Status: 204, Ability: "tenancy.tenants.update", Errors: errors},
-		module.APIOperation{Method: "POST", Path: "/api/admin/tenants/{id}/transfer", OperationID: "tenancy.databases.transfer", Summary: "Transfer tenant storage", Request: requests.Transfer{}, Status: 204, Ability: "tenancy.databases.transfer", Errors: errors},
-		module.APIOperation{Method: "POST", Path: "/api/admin/tenants/{id}/migrate", OperationID: "tenancy.databases.migrate", Summary: "Apply tenant storage migrations", Status: 204, Ability: "tenancy.databases.migrate", Errors: errors},
-		module.APIOperation{Method: "GET", Path: "/api/admin/tenants/assigned", OperationID: "tenancy.memberships.index", Summary: "List tenants assigned to the current operator", Response: props.APIMemberships{}, Errors: errors},
-		module.APIOperation{Method: "POST", Path: "/api/admin/tenants/selection", OperationID: "tenancy.selection.store", Summary: "Select an assigned tenant", Request: requests.Select{}, Response: props.APISelection{}, Errors: errors},
-		module.APIOperation{Method: "GET", Path: "/api/workspace", OperationID: "tenancy.workspace.show", Summary: "Read the current tenant workspace", Response: props.APISelection{}, Errors: errors},
+// apiOperation keeps documentation private until the API package owns it.
+// Only rule is contributed to the application's authorization catalogue.
+type apiOperation struct {
+	rule                 pipeline.RouteRule
+	operationID, summary string
+	request, response    any
+	status               int
+	errors               []apiError
+}
+
+type apiError struct {
+	status      int
+	description string
+}
+
+func apiOperations() []apiOperation {
+	errors := []apiError{{status: 401, description: "Authentication required"}, {status: 403, description: "Permission denied"}, {status: 404, description: "Tenant or realm not found"}, {status: 409, description: "Tenant state conflict"}, {status: 422, description: "Invalid request"}, {status: 500, description: "Internal server error"}, {status: 503, description: "Tenant storage temporarily unavailable"}}
+	return []apiOperation{
+		{rule: pipeline.RouteRule{Method: "GET", Path: "/api/admin/tenants", Permission: "tenancy.tenants.view"}, operationID: "tenancy.tenants.index", summary: "List tenants with their domains", response: props.APITenants{}, errors: errors},
+		{rule: pipeline.RouteRule{Method: "POST", Path: "/api/admin/tenants", Permission: "tenancy.tenants.create"}, operationID: "tenancy.tenants.create", summary: "Create a tenant", request: requests.Create{}, response: props.APICreatedTenant{}, status: 201, errors: errors},
+		{rule: pipeline.RouteRule{Method: "GET", Path: "/api/admin/tenants/{id}", Permission: "tenancy.tenants.view"}, operationID: "tenancy.tenants.show", summary: "Read a tenant with its domains", response: props.APITenantRecord{}, errors: errors},
+		{rule: pipeline.RouteRule{Method: "POST", Path: "/api/admin/tenants/{id}/domains", Permission: "tenancy.domains.create"}, operationID: "tenancy.domains.create", summary: "Assign an exact domain to a tenant", request: requests.Domain{}, status: 204, errors: errors},
+		{rule: pipeline.RouteRule{Method: "POST", Path: "/api/admin/tenants/{id}/members", Permission: "tenancy.members.create"}, operationID: "tenancy.members.create", summary: "Associate a platform operator with a tenant", request: requests.Member{}, status: 204, errors: errors},
+		{rule: pipeline.RouteRule{Method: "PATCH", Path: "/api/admin/tenants/{id}/status", Permission: "tenancy.tenants.update"}, operationID: "tenancy.tenants.status", summary: "Change tenant status", request: requests.Status{}, status: 204, errors: errors},
+		{rule: pipeline.RouteRule{Method: "POST", Path: "/api/admin/tenants/{id}/transfer", Permission: "tenancy.databases.transfer"}, operationID: "tenancy.databases.transfer", summary: "Transfer tenant storage", request: requests.Transfer{}, status: 204, errors: errors},
+		{rule: pipeline.RouteRule{Method: "POST", Path: "/api/admin/tenants/{id}/migrate", Permission: "tenancy.databases.migrate"}, operationID: "tenancy.databases.migrate", summary: "Apply tenant storage migrations", status: 204, errors: errors},
+		{rule: pipeline.RouteRule{Method: "GET", Path: "/api/admin/tenants/assigned"}, operationID: "tenancy.memberships.index", summary: "List tenants assigned to the current operator", response: props.APIMemberships{}, errors: errors},
+		{rule: pipeline.RouteRule{Method: "POST", Path: "/api/admin/tenants/selection"}, operationID: "tenancy.selection.store", summary: "Select an assigned tenant", request: requests.Select{}, response: props.APISelection{}, errors: errors},
+		{rule: pipeline.RouteRule{Method: "GET", Path: "/api/workspace"}, operationID: "tenancy.workspace.show", summary: "Read the current tenant workspace", response: props.APISelection{}, errors: errors},
 	}
 }

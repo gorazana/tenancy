@@ -12,7 +12,8 @@ import (
 
 	"github.com/goravel/framework/contracts/database"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/core/module"
 	"github.com/gorazana/tenancy/domain"
 )
 
@@ -35,7 +36,7 @@ type RetainedTableInspector struct {
 	options RetainedTableOptions
 }
 
-var _ corecontracts.RetainedTableInspector = (*RetainedTableInspector)(nil)
+var _ module.StoreInspector = (*RetainedTableInspector)(nil)
 
 func NewRetainedTableInspector(options RetainedTableOptions) (*RetainedTableInspector, error) {
 	if !connectionName.MatchString(options.Landlord) {
@@ -89,19 +90,19 @@ type retainedCatalogue struct {
 	err        error
 }
 
-func (i *RetainedTableInspector) InspectRetainedTables(ctx context.Context, request corecontracts.RetainedTableRequest) ([]corecontracts.RetainedTableResult, error) {
+func (i *RetainedTableInspector) InspectTables(ctx context.Context, request module.TableRequest) ([]module.TableObservation, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	landlordNames, err := retainedNames(request.Landlord)
+	landlordNames, err := retainedNames(request.Installation)
 	if err != nil {
 		return nil, fmt.Errorf("landlord table request: %w", err)
 	}
-	tenantNames, err := retainedNames(request.Tenant)
+	tenantNames, err := retainedNames(request.Scoped)
 	if err != nil {
 		return nil, fmt.Errorf("tenant table request: %w", err)
 	}
-	signatures, err := retainedNames(request.TenantMigrations)
+	signatures, err := retainedNames(request.ScopedMigrations)
 	if err != nil {
 		return nil, fmt.Errorf("tenant migration request: %w", err)
 	}
@@ -117,8 +118,8 @@ func (i *RetainedTableInspector) InspectRetainedTables(ctx context.Context, requ
 		return nil, retainedStoreError(landlord, "resolve landlord", retainedReason("connection is not configured"))
 	}
 	profile := retainedProfile{config: configuration}
-	var results []corecontracts.RetainedTableResult
-	var placements []corecontracts.RetainedTableResult
+	var results []module.TableObservation
+	var placements []module.TableObservation
 	resolved := map[string]retainedResolved{landlord: {profile: profile}}
 	var landlordTables map[string]bool
 	stage := "read table catalog"
@@ -129,7 +130,7 @@ func (i *RetainedTableInspector) InspectRetainedTables(ctx context.Context, requ
 			return err
 		}
 		if len(landlordNames) != 0 {
-			result := corecontracts.RetainedTableResult{Scope: "landlord", Connection: landlord, Placement: "landlord"}
+			result := module.TableObservation{Scope: module.InstallationStore, Connection: landlord, Placement: "installation"}
 			retainedPresence(&result, landlordNames, configuration.Prefix, landlordTables)
 			results = append(results, result)
 		}
@@ -230,7 +231,7 @@ func retainedNames(names []string) ([]string, error) {
 	return slices.Compact(out), nil
 }
 
-func retainedPresence(result *corecontracts.RetainedTableResult, names []string, prefix string, tables map[string]bool) {
+func retainedPresence(result *module.TableObservation, names []string, prefix string, tables map[string]bool) {
 	for _, name := range names {
 		if tables[prefix+name] {
 			result.Present = append(result.Present, name)
@@ -260,14 +261,14 @@ func (i *RetainedTableInspector) withStore(ctx context.Context, profile retained
 	return inspect(ctx, tx)
 }
 
-func (i *RetainedTableInspector) placements(ctx context.Context, tx *sql.Tx, profile database.Config) ([]corecontracts.RetainedTableResult, error) {
+func (i *RetainedTableInspector) placements(ctx context.Context, tx *sql.Tx, profile database.Config) ([]module.TableObservation, error) {
 	c := connection{config: profile}
 	rows, err := tx.QueryContext(ctx, "SELECT id, status, connection, pending_connection, cleanup_connection FROM "+c.table("tenants")+" ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	placements := []corecontracts.RetainedTableResult{{Scope: "tenant", Connection: i.options.Shared, Placement: "shared"}}
+	placements := []module.TableObservation{{Scope: module.ScopedStore, Connection: i.options.Shared, Placement: "shared"}}
 	for rows.Next() {
 		var id uint
 		var status, current, pending, cleanup sql.NullString
@@ -278,8 +279,8 @@ func (i *RetainedTableInspector) placements(ctx context.Context, tx *sql.Tx, pro
 			if placement.name == "" && placement.role != "current" {
 				continue
 			}
-			placements = append(placements, corecontracts.RetainedTableResult{
-				Scope: "tenant", Connection: placement.name, TenantID: id,
+			placements = append(placements, module.TableObservation{
+				Scope: module.ScopedStore, Connection: placement.name, Tenant: scope.TenantID(id),
 				TenantStatus: status.String, Placement: placement.role,
 			})
 		}

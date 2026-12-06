@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	coretenancy "github.com/gorazana/core/contracts/tenancy"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
@@ -150,13 +150,13 @@ func purgeFixture() (Purges, *purgeTenants, *purgeLocks, *purgeStore) {
 	return Purges{Tenants: tenants, Locks: locks, Storage: store}, tenants, locks, store
 }
 
-var purgeRequest = corecontracts.ModulePurge{Module: "old", TenantTables: []string{"old_lists", "old_items"}, TenantMigrations: []string{"create_old_tables"}}
+var purgeRequest = coretenancy.StorePurge{Module: "old", Tables: []string{"old_lists", "old_items"}, Migrations: []string{"create_old_tables"}}
 
 func TestPurgeInspectCountsWithoutChanging(t *testing.T) {
 	purges, _, locks, store := purgeFixture()
-	var counted []uint
-	report, err := purges.Inspect(t.Context(), purgeRequest, func(ctx context.Context, id uint) error {
-		if scope := kernelscope.From(ctx); !(scope.Tenant != 0) || uint(scope.Tenant) != id {
+	var counted []kernelscope.TenantID
+	report, err := purges.Inspect(t.Context(), purgeRequest, func(ctx context.Context, id kernelscope.TenantID) error {
+		if scope := kernelscope.From(ctx); !(scope.Tenant != 0) || scope.Tenant != id {
 			t.Errorf("organisation %d counted without its scope", id)
 		}
 		counted = append(counted, id)
@@ -165,7 +165,7 @@ func TestPurgeInspectCountsWithoutChanging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(counted, []uint{1, 2, 3}) || !slices.Equal(locks.held, []string{"tenant:1 (shared)", "tenant:2 (shared)", "tenant:3 (shared)"}) {
+	if !slices.Equal(counted, []kernelscope.TenantID{1, 2, 3}) || !slices.Equal(locks.held, []string{"tenant:1 (shared)", "tenant:2 (shared)", "tenant:3 (shared)"}) {
 		t.Fatalf("counted %v under %v", counted, locks.held)
 	}
 	if len(report.Tenants) != 3 || !maps.Equal(report.Tenants[0].Rows, map[string]int64{"old_lists": 2, "old_items": 5}) || !report.Tenants[1].Shared || report.Tenants[2].Shared {
@@ -181,11 +181,11 @@ func TestPurgeInspectCountsWithoutChanging(t *testing.T) {
 
 func TestPurgeWorksOneOrganisationAtATimeThenDrops(t *testing.T) {
 	purges, _, locks, store := purgeFixture()
-	var visited []uint
-	report, err := purges.Purge(t.Context(), purgeRequest, func(ctx context.Context, id uint) error {
+	var visited []kernelscope.TenantID
+	report, err := purges.Purge(t.Context(), purgeRequest, func(ctx context.Context, id kernelscope.TenantID) error {
 		scope := kernelscope.From(ctx)
 		ok := scope.Tenant != 0
-		if !ok || uint(scope.Tenant) != id || ctx.Value(purgeLockKey{}) != lockKey(id) {
+		if !ok || scope.Tenant != id || ctx.Value(purgeLockKey{}) != lockKey(uint(id)) {
 			t.Errorf("organisation %d cleaned up without its scope and lock", id)
 		}
 		// The other modules' cleanup runs before the organisation's rows go.
@@ -200,7 +200,7 @@ func TestPurgeWorksOneOrganisationAtATimeThenDrops(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Archived organisations are purged too.
-	if !slices.Equal(visited, []uint{1, 2, 3}) || !slices.Equal(locks.held, []string{"tenant:1", "tenant:2", "tenant:3"}) {
+	if !slices.Equal(visited, []kernelscope.TenantID{1, 2, 3}) || !slices.Equal(locks.held, []string{"tenant:1", "tenant:2", "tenant:3"}) {
 		t.Fatalf("visited %v under %v", visited, locks.held)
 	}
 	if !report.Complete || report.Tenants[2].Rows["old_items"] != 9 || len(report.Stores[0].Dropped) != 2 || len(report.Stores[1].Dropped) != 2 {
@@ -222,7 +222,7 @@ func TestPurgeLeavesBlockedAndFailedOrganisationsRecoverable(t *testing.T) {
 	tenants.tenants[0].PendingConnection = "tdb_target" // a move in flight
 	tenants.tenants[0].Status = domain.StatusMoving
 	tenants.restores[3] = "restore-operation" // a restore in flight
-	report, err := purges.Purge(t.Context(), purgeRequest, func(_ context.Context, id uint) error {
+	report, err := purges.Purge(t.Context(), purgeRequest, func(_ context.Context, id kernelscope.TenantID) error {
 		if id != 2 {
 			t.Errorf("a blocked organisation %d was cleaned up", id)
 		}
@@ -231,7 +231,7 @@ func TestPurgeLeavesBlockedAndFailedOrganisationsRecoverable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Complete || !strings.Contains(report.Tenants[0].Blocked, "database move") || !strings.Contains(report.Tenants[2].Blocked, "restore") || report.Tenants[1].Blocked != "" {
+	if report.Complete || !strings.Contains(report.Tenants[0].Blocked, "database move") || !strings.Contains(report.Tenants[2].Blocked, "restore") || report.Tenants[1].Blocked != "" || report.Tenants[0].Failed != nil || report.Tenants[2].Failed != nil {
 		t.Fatalf("report = %+v", report.Tenants)
 	}
 	// Organisation 2's rows went; the blocked ones and every table stayed.
@@ -249,7 +249,7 @@ func TestPurgeLeavesBlockedAndFailedOrganisationsRecoverable(t *testing.T) {
 	tenants.tenants[0].PendingConnection, tenants.tenants[0].Status = "", domain.StatusActive
 	delete(tenants.restores, 3)
 	failed := errors.New("another module's cleanup failed")
-	report, err = purges.Purge(t.Context(), purgeRequest, func(_ context.Context, id uint) error {
+	report, err = purges.Purge(t.Context(), purgeRequest, func(_ context.Context, id kernelscope.TenantID) error {
 		if id == 3 {
 			return failed
 		}
@@ -274,7 +274,7 @@ func TestPurgeRefusesATenantScopedCaller(t *testing.T) {
 	if _, err := purges.Purge(scoped, purgeRequest, nil); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("purge from a tenant scope = %v", err)
 	}
-	if _, err := purges.Inspect(t.Context(), corecontracts.ModulePurge{}, nil); !errors.Is(err, domain.ErrInvalid) {
+	if _, err := purges.Inspect(t.Context(), coretenancy.StorePurge{}, nil); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("purge without a module = %v", err)
 	}
 }

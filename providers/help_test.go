@@ -1,163 +1,185 @@
 package providers
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"io/fs"
-	"os"
+	"slices"
 	"strings"
 	"testing"
 
-	c "github.com/gorazana/core/contracts"
-	kernelscope "github.com/gorazana/core/kernel/scope"
-	tenancycontracts "github.com/gorazana/tenancy/contracts"
+	frameworkaccess "github.com/goravel/framework/auth/access"
+	contractsaccess "github.com/goravel/framework/contracts/auth/access"
+
+	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/http/pipeline"
+	"github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/core/ui"
 )
 
-func TestHelpChecksRejectWrongActorScopeAndCancellation(t *testing.T) {
-	for _, task := range helpDefinitions().Tasks {
-		t.Run(task.Key, func(t *testing.T) {
-			for _, test := range []struct {
-				ctx   context.Context
-				actor c.HelpActor
-			}{
-				{context.Background(), c.NewHelpActor(0, 0, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), []string{"tenancy"})},
-				{context.Background(), c.NewHelpActor(1, 99, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), []string{"tenancy"})},
-				{tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(2)), "synthetic"), c.NewHelpActor(1, 1, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), []string{"tenancy"})},
-				{context.Background(), c.NewHelpActor(1, 0, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), nil)},
-			} {
-				done, err := task.Done(test.ctx, test.actor)
-				if done || err == nil {
-					t.Fatal("accepted foreign/missing scope or actor", done, err)
-				}
+func TestHelpItemsPreserveContentAndOwnedDestinations(t *testing.T) {
+	f := newHelpFixture(t)
+	items := ui.Help.All(f.registry)
+	want := []struct{ key, title, route, path, permission, article string }{
+		{"tenancy.create_tenant", "tenancy.help_create_tenant_title", "tenancy.tenants.create", "/admin/tenants/create", "tenancy.tenants.create", "create_tenant"},
+		{"tenancy.domain", "tenancy.help_domain_title", "tenancy.tenants.index", "/admin/tenants", "tenancy.tenants.view", "domain"},
+		{"tenancy.tier", "tenancy.help_tier_title", "tenancy.tiers.index", "/admin/tiers", "tenancy.tiers.view", "tier"},
+		{"tenancy.owner", "tenancy.help_owner_title", "tenancy.tenants.index", "/admin/tenants", "tenancy.tenants.view", "owner"},
+		{"tenancy.branding", "tenancy.help_branding_title", "tenancy.profile.show", "/settings/profile", "tenancy.profile.view", "branding"},
+	}
+	if len(items) != len(want) {
+		t.Fatalf("Help items = %+v", items)
+	}
+	routes, err := corehttp.ClientRoutes(f.app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, expected := range want {
+		t.Run(expected.key, func(t *testing.T) {
+			item := items[i]
+			if item.Key != expected.key || item.Title != expected.title || item.Route != expected.route {
+				t.Fatalf("content declaration = %+v", item)
 			}
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-			if done, err := task.Done(ctx, c.NewHelpActor(1, 0, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), []string{"tenancy"})); done || err != context.Canceled {
-				t.Fatal(done, err)
+			named, ok := routes[item.Route]
+			if !ok || named.Owner != "tenancy" || named.Method != "GET" || named.Path != expected.path {
+				t.Fatalf("Help destination = %+v, found=%v", named, ok)
 			}
-			if task.Ability != "" {
-				tenant := uint(1)
-				ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(tenant)), "synthetic")
-				if task.Audience == c.HelpPlatformOperator {
-					tenant = 0
-					ctx = context.Background()
+			rule, ok := pipeline.RouteRules.Get(f.registry, named.Method+" "+named.Path)
+			if !ok || rule.Public || rule.AnyActor || rule.Permission != expected.permission {
+				t.Fatalf("Help admission = %+v, found=%v", rule, ok)
+			}
+			for _, locale := range []string{"en", "fr"} {
+				body, err := fs.ReadFile(item.Body, locale+".md")
+				if err != nil {
+					t.Fatal(err)
 				}
-				if done, err := task.Done(ctx, c.NewHelpActor(1, tenant, task.Audience, nil, []string{"tenancy"})); done || err == nil {
-					t.Fatal("accepted revoked ability")
+				original, err := fs.ReadFile(helpArticles, "help_articles/"+expected.article+"/"+locale+".md")
+				if err != nil || len(body) == 0 || !bytes.Equal(body, original) {
+					t.Fatalf("%s article was lost or crossed: %v", locale, err)
 				}
 			}
 		})
 	}
 }
-func TestHelpCheckPreservesContextAndFailure(t *testing.T) {
-	ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(7)), "synthetic")
-	actor := c.NewHelpActor(3, 7, c.HelpMember, nil, []string{"tenancy"})
-	calls := 0
-	check := helpCheck(c.HelpMember, "", func(got context.Context, a c.HelpActor) (bool, error) {
-		calls++
-		if got != ctx || a.UserID() != 3 {
-			t.Fatal("lost context or actor")
-		}
-		return true, nil
-	})
-	if done, err := check(ctx, actor); !done || err != nil || calls != 1 {
-		t.Fatal(done, err, calls)
+
+func TestHelpVisibilityUsesDestinationPermissions(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		tenant     scope.TenantID
+		grants     map[string]bool
+		beforeDeny bool
+		want       []string
+	}{
+		{name: "no page permission"},
+		{name: "managed spaces page", grants: map[string]bool{"tenancy.tenants.view": true}, want: []string{"tenancy.domain", "tenancy.owner"}},
+		{name: "creation page", grants: map[string]bool{"tenancy.tenants.create": true}, want: []string{"tenancy.create_tenant"}},
+		{name: "tiers page", grants: map[string]bool{"tenancy.tiers.view": true}, want: []string{"tenancy.tier"}},
+		{name: "former write grants do not open pages", grants: map[string]bool{"tenancy.domains.create": true, "tenancy.tenants.update": true, "tenancy.tiers.create": true}},
+		{name: "Gate Before remains authoritative", grants: map[string]bool{"tenancy.tenants.view": true}, beforeDeny: true},
+		{name: "tenant actor cannot use platform pages", tenant: 7, grants: map[string]bool{"tenancy.tenants.view": true, "tenancy.tenants.create": true, "tenancy.tiers.view": true}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newHelpFixture(t)
+			controller := f.controller(t, helpGrants{test.tenant: {31: test.grants}}, func(_ context.Context, ability string, _ map[string]any) contractsaccess.Response {
+				if test.beforeDeny && ability == "tenancy.tenants.view" {
+					return frameworkaccess.NewDenyResponse("Additional verification is required.")
+				}
+				return nil
+			})
+			got := requestHelp(controller, helpContextFor(t, test.tenant, 31)).keys(t)
+			if !slices.Equal(got, test.want) {
+				t.Fatalf("visible Help = %v, want %v", got, test.want)
+			}
+		})
 	}
 }
 
 func TestBrandingHelpUsesTenantProfileRouteAndAbility(t *testing.T) {
-	definitions := helpDefinitions()
-	foundGuide, foundArticle, foundTask := false, false, false
-	for _, guide := range definitions.Guides {
-		if guide.Key != "tenancy.branding" {
-			continue
+	f := newHelpFixture(t)
+	item, found := ui.Help.Get(f.registry, "tenancy.branding")
+	if !found || item.Route != "tenancy.profile.show" {
+		t.Fatalf("branding item = %+v, found=%v", item, found)
+	}
+	for _, locale := range []string{"en", "fr"} {
+		body, err := fs.ReadFile(item.Body, locale+".md")
+		if err != nil {
+			t.Fatal(err)
 		}
-		foundGuide = true
-		if guide.Ability != "tenancy.profile.view" || guide.Realm != "tenant" || guide.Audience != c.HelpTenantAdmin || len(guide.Steps) != 1 || guide.Steps[0].Key != "review" || guide.Steps[0].Path != "/settings/profile" {
-			t.Fatalf("branding guide does not match the tenant profile route: %+v", guide)
+		if !strings.Contains(string(body), "](/settings/profile)") || strings.Contains(string(body), "](/account)") {
+			t.Fatalf("%s branding article does not link to the tenant profile", locale)
 		}
 	}
-	for _, article := range definitions.Articles {
-		if article.Key != "tenancy.branding" {
-			continue
-		}
-		foundArticle = true
-		if article.Ability != "tenancy.profile.view" || article.Realm != "tenant" || article.Audience != c.HelpTenantAdmin {
-			t.Fatalf("branding article admission differs from its guide: %+v", article)
-		}
-		for _, locale := range []string{"en", "fr"} {
-			body, err := fs.ReadFile(article.Body, locale+".md")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(string(body), "](/settings/profile)") || strings.Contains(string(body), "](/account)") {
-				t.Fatalf("%s branding article does not link to the tenant profile", locale)
-			}
+	grants := helpGrants{7: {31: {"settings.branding.update": true}}, 0: {31: {"tenancy.profile.view": true}}}
+	controller := f.controller(t, grants, nil)
+	if got := requestHelp(controller, helpContextFor(t, 7, 31)).keys(t); len(got) != 0 {
+		t.Fatalf("former Settings grant admitted branding Help: %v", got)
+	}
+	grants[7][31]["tenancy.profile.view"] = true
+	if got := requestHelp(controller, helpContextFor(t, 7, 31)).keys(t); !slices.Equal(got, []string{"tenancy.branding"}) {
+		t.Fatalf("profile view did not admit branding Help: %v", got)
+	}
+	for _, tenant := range []scope.TenantID{0, 8} {
+		if got := requestHelp(controller, helpContextFor(t, tenant, 31)).keys(t); len(got) != 0 {
+			t.Fatalf("branding Help crossed its trusted tenant at %d: %v", tenant, got)
 		}
 	}
-	for _, task := range definitions.Tasks {
-		if task.Key != "tenancy.branding" {
-			continue
-		}
-		foundTask = true
-		if task.Ability != "tenancy.profile.view" || task.Audience != c.HelpTenantAdmin || task.Href != "/settings/profile" || task.Guide != "tenancy.branding" || task.Done == nil {
-			t.Fatalf("branding task does not match its guide: %+v", task)
-		}
-		ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(7)), "synthetic")
-		actor := c.NewHelpActor(3, 7, c.HelpTenantAdmin, []string{"settings.branding.update"}, []string{"tenancy", "settings"})
-		if done, err := task.Done(ctx, actor); done || err == nil {
-			t.Fatal("branding completion accepted the former Settings ability")
-		}
-	}
-	if !foundGuide || !foundArticle || !foundTask {
-		t.Fatal("branding must retain its registered guide, article and task")
+	if got := requestHelp(controller, helpContextFor(t, 7, 32)).keys(t); len(got) != 0 {
+		t.Fatalf("branding Help crossed its actor: %v", got)
 	}
 }
 
-// The guide and article must describe HelpTenant's shared deterministic target,
-// also exercised with two managed tenants by the composition fixture. The guide
-// names the configured label through {tenantLabel}; article Markdown is not
-// interpolated, so both must share the label-independent selection rule and the
-// article must not fall back to developer vocabulary or a raw placeholder.
-func TestDomainHelpDescribesChecklistSelectedTenant(t *testing.T) {
-	rules := map[string]string{
-		"en": "you manage that is not archived. The checklist follows this same entry for creation, domain and owner checks.",
-		"fr": "la plus ancienne parmi celles que vous gérez et qui ne sont pas archivées. La liste de configuration suit cette même fiche pour les vérifications de création, de domaine et de responsable.",
+func TestHelpUsesItsApplicationAndRechecksRevocation(t *testing.T) {
+	first, second := newHelpFixture(t), newHelpFixture(t)
+	grants := helpGrants{0: {31: {"tenancy.tenants.view": true}}}
+	firstController := first.controller(t, grants, nil)
+	secondController := second.controller(t, helpGrants{}, nil)
+	ctx := helpContextFor(t, 0, 31)
+	if got := requestHelp(firstController, ctx).keys(t); !slices.Equal(got, []string{"tenancy.domain", "tenancy.owner"}) {
+		t.Fatalf("first application used another application's Gate: %v", got)
 	}
-	for locale, rule := range rules {
+	if got := requestHelp(secondController, ctx).keys(t); len(got) != 0 {
+		t.Fatalf("Help leaked to another application: %v", got)
+	}
+	delete(grants[0][31], "tenancy.tenants.view")
+	if got := requestHelp(firstController, ctx).keys(t); len(got) != 0 {
+		t.Fatalf("revoked page permission exposed Help: %v", got)
+	}
+	first.app.Instance("core.modules", "invalid")
+	first.app.Fresh("core.modules")
+	response := requestHelp(firstController, ctx)
+	if response.status != 503 || strings.Contains(string(response.body), "items") || strings.Contains(string(response.body), "tenancy.") {
+		t.Fatalf("invalid owning registry exposed content or adopted another app: %d %s", response.status, response.body)
+	}
+}
+
+func TestDomainHelpKeepsManualInstructions(t *testing.T) {
+	for _, locale := range []string{"en", "fr"} {
 		t.Run(locale, func(t *testing.T) {
-			raw, err := os.ReadFile("../resources/lang/" + locale + ".json")
-			if err != nil {
-				t.Fatal(err)
-			}
-			var messages map[string]string
-			if err := json.Unmarshal(raw, &messages); err != nil {
-				t.Fatal(err)
-			}
-			choose := messages["help_domain_choose"]
-			if !strings.Contains(choose, rule) || !strings.Contains(choose, "{tenantLabel}") {
-				t.Fatalf("domain guide omits the configured label or selected-tenant rule: %q", choose)
-			}
 			article, err := fs.ReadFile(helpArticles, "help_articles/domain/"+locale+".md")
 			if err != nil {
 				t.Fatal(err)
 			}
-			body := strings.ReplaceAll(string(article), "(/admin/tenants)", "")
-			if !strings.Contains(body, rule) {
-				t.Fatal("domain article and guide disagree on selected tenant")
+			body := string(article)
+			if !strings.Contains(body, "](/admin/tenants)") || !strings.Contains(body, "DNS") || !strings.Contains(body, "TLS") {
+				t.Fatal("domain instructions or existing destination were lost")
 			}
-			if strings.Contains(strings.ToLower(body), "tenant") || strings.Contains(body, "{") {
-				t.Fatalf("domain article exposes developer vocabulary or an uninterpolated placeholder: %q", body)
-			}
-			found := false
-			for _, guide := range helpDefinitions().Guides {
-				if guide.Key == "tenancy.domain" {
-					found = len(guide.Steps) > 0 && guide.Steps[0].Body == "tenancy.help_domain_choose"
+			for _, removed := range []string{"oldest", "la plus ancienne", "checklist", "liste de configuration"} {
+				if strings.Contains(body, removed) {
+					t.Fatalf("article still promises removed Help behavior: %q", removed)
 				}
 			}
-			if !found {
-				t.Fatal("domain guide no longer uses the selected-tenant instruction")
+			body = strings.ReplaceAll(body, "(/admin/tenants)", "")
+			if strings.Contains(strings.ToLower(body), "tenant") || strings.Contains(body, "{") {
+				t.Fatalf("article exposes developer vocabulary or a raw placeholder: %q", body)
 			}
 		})
+	}
+}
+
+func TestHelpRejectsAnAnonymousRequest(t *testing.T) {
+	f := newHelpFixture(t)
+	response := requestHelp(f.controller(t, helpGrants{}, nil), helpContextFor(t, 0, 0))
+	if response.status != 401 || strings.Contains(string(response.body), "items") {
+		t.Fatalf("anonymous request exposed Help: %d %s", response.status, response.body)
 	}
 }

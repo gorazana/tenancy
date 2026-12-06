@@ -8,8 +8,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-
-	corecontracts "github.com/gorazana/core/contracts"
 )
 
 // Adopting data-only copies (owner decision P3, catalogue Phase 4).
@@ -44,16 +42,16 @@ func asideName(table string) (string, error) {
 // prepareAdoption sets aside the data-only copies of registered tables and
 // returns the registered tables being adopted, parents first. An aside copy
 // left by an interrupted run is adopted again.
-func (m *Manager) prepareAdoption(ctx context.Context, c connection) ([]corecontracts.TenantTableDefinition, error) {
+func (m *Manager) prepareAdoption(ctx context.Context, c connection) ([]string, error) {
 	copies, err := c.retainedCopiesOn(ctx, c.pool)
 	if err != nil {
 		return nil, err
 	}
-	var adopting []corecontracts.TenantTableDefinition
+	var adopting []string
 	for _, table := range m.tables {
-		aside, err := asideName(table.Name)
+		aside, err := asideName(table)
 		if err != nil {
-			if slices.Contains(copies, table.Name) {
+			if slices.Contains(copies, table) {
 				return nil, err
 			}
 			continue
@@ -66,22 +64,22 @@ func (m *Manager) prepareAdoption(ctx context.Context, c connection) ([]corecont
 			adopting = append(adopting, table)
 			continue
 		}
-		if !slices.Contains(copies, table.Name) {
+		if !slices.Contains(copies, table) {
 			continue
 		}
-		present, err := c.hasTableOn(ctx, c.pool, table.Name)
+		present, err := c.hasTableOn(ctx, c.pool, table)
 		if err != nil {
 			return nil, err
 		}
 		if !present {
 			// The record outlived its table; nothing to adopt.
-			if _, err := c.pool.ExecContext(ctx, "DELETE FROM "+c.table(retainedCopies)+" WHERE name = "+c.placeholder(1), table.Name); err != nil {
+			if _, err := c.pool.ExecContext(ctx, "DELETE FROM "+c.table(retainedCopies)+" WHERE name = "+c.placeholder(1), table); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		if err := c.setAside(ctx, table.Name, aside); err != nil {
-			return nil, fmt.Errorf("set aside the retained copy of %s: %w", table.Name, err)
+		if err := c.setAside(ctx, table, aside); err != nil {
+			return nil, fmt.Errorf("set aside the retained copy of %s: %w", table, err)
 		}
 		adopting = append(adopting, table)
 	}
@@ -115,19 +113,9 @@ func (c connection) setAside(ctx context.Context, table, aside string) error {
 	return tx.Commit()
 }
 
-// adopts reports whether a migration creates one of the adopted tables.
-func adopts(migration corecontracts.TenantMigration, adopting []corecontracts.TenantTableDefinition) bool {
-	for _, table := range migration.Tables {
-		if slices.ContainsFunc(adopting, func(adopted corecontracts.TenantTableDefinition) bool { return adopted.Name == table.Name }) {
-			return true
-		}
-	}
-	return false
-}
-
 // finishAdoption moves the retained rows into the real tables and drops the
 // aside copies, all in one transaction.
-func (m *Manager) finishAdoption(ctx context.Context, c connection, adopting []corecontracts.TenantTableDefinition) error {
+func (m *Manager) finishAdoption(ctx context.Context, c connection, adopting []string) error {
 	if len(adopting) == 0 {
 		return nil
 	}
@@ -138,32 +126,36 @@ func (m *Manager) finishAdoption(ctx context.Context, c connection, adopting []c
 	var moves []move
 	columns := map[string][]string{}
 	for _, table := range adopting {
-		aside, err := asideName(table.Name)
+		aside, err := asideName(table)
 		if err != nil {
 			return err
 		}
-		present, err := c.hasTableOn(ctx, c.pool, table.Name)
+		present, err := c.hasTableOn(ctx, c.pool, table)
 		if err != nil {
 			return err
 		}
 		if !present {
-			return fmt.Errorf("the module's migrations did not create %s; its retained rows stay in %s", table.Name, aside)
+			return fmt.Errorf("the module's migrations did not create %s; its retained rows stay in %s", table, aside)
 		}
 		retained, err := c.columnNames(ctx, c.config.Prefix+aside)
 		if err != nil {
 			return err
 		}
-		real, err := c.columnNames(ctx, c.config.Prefix+table.Name)
+		real, err := c.columnNames(ctx, c.config.Prefix+table)
 		if err != nil {
 			return err
 		}
 		for _, column := range retained {
 			if !slices.Contains(real, column) {
-				return fmt.Errorf("the retained rows of %s do not fit the module's table: it has no column %q. They stay in %s; move or drop that column there, then run tenant:migrate again", table.Name, column, aside)
+				return fmt.Errorf("the retained rows of %s do not fit the module's table: it has no column %q. They stay in %s; move or drop that column there, then run tenant:migrate again", table, column, aside)
 			}
 		}
-		columns[table.Name] = retained
-		moves = append(moves, move{table.Name, aside, table.PrimaryKey})
+		columns[table] = retained
+		metadata, err := m.activeTable(ctx, c, table)
+		if err != nil {
+			return err
+		}
+		moves = append(moves, move{table, aside, metadata.PrimaryKey})
 	}
 	tx, err := c.pool.BeginTx(ctx, nil)
 	if err != nil {

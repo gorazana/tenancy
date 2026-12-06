@@ -25,7 +25,7 @@ type SyntheticIdentity interface {
 
 func Synthetic(t *testing.T) (SyntheticIdentity, bool) {
 	t.Helper()
-	if !featuretest.ModuleInstalled("fakeauth") {
+	if !featuretest.ModuleInstalled(facades.App(), "fakeauth") {
 		return nil, false
 	}
 	identity, err := facades.Resolve[SyntheticIdentity]("fakeauth.fixture")

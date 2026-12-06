@@ -140,7 +140,7 @@ func poolManager(t *testing.T, shared string, names ...string) (*Manager, map[st
 		values["database.connections."+name] = true
 	}
 	root := connections["default"]
-	manager, err := NewManager(root, &testSchema{orm: root}, &testConfig{values: values}, nil)
+	manager, err := NewManager(root, &testSchema{orm: root}, &testConfig{values: values}, fixtureRegistry(t, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
