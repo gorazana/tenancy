@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  CORE_CANDIDATE: 8c610a1288d5522272a0c72e206573a5f4b46ed8
+  CORE_CANDIDATE: 1732258b21761fb34f91f35c1bc6329e2555caa2
 
 jobs:
   testbench:
@@ -56,7 +56,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/defender
-          ref: 0a95fb09ae96a57f81c9ff9bb4815b91c695e7d4
+          ref: dfc23ca8cf9508d11d2154e222034e7be2b67aa5
           path: defender
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
