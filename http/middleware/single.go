@@ -2,7 +2,6 @@ package middleware
 
 import (
 	contractshttp "github.com/goravel/framework/contracts/http"
-	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/tenancy/config"
 	"strconv"
 	"strings"
@@ -13,7 +12,7 @@ import (
 // individual action permission and audit the underlying operation.
 func SingleManagement() contractshttp.Middleware {
 	return singleManagement(config.OrganisationMode, config.DefaultOrganisation, func(ctx contractshttp.Context) bool {
-		_, err := corehttp.LandlordUserID(ctx)
+		_, err := SignedInOperator(ctx)
 		return err == nil && Allowed(ctx, "tenancy.tenants.view")
 	})
 }

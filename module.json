@@ -2,8 +2,8 @@
   "schema": 2,
   "key": "tenancy",
   "package": "github.com/gorazana/tenancy",
-  "version": "0.5.0",
-  "core": "^0.8.0",
+  "version": "0.6.0",
+  "core": "^0.9.0",
   "title": "{tenantLabelPlural}",
   "summary": "Tenant domains, tiers, access, provisioning and database placement or transfers.",
   "protected": true,
@@ -127,25 +127,21 @@
       "optional": true
     },
     {
-      "capability": "security.current_identity",
+      "capability": "security.accounts",
       "range": "^1"
     },
     {
-      "capability": "security.landlord_accounts",
-      "range": "^1"
-    },
-    {
-      "capability": "security.permission_checker",
-      "range": "^1"
-    },
-    {
-      "capability": "security.tenant_accounts",
-      "range": "^1"
-    },
-    {
-      "capability": "security.tenant_permissions",
+      "capability": "security.catalogue",
       "range": "^1",
       "optional": true
+    },
+    {
+      "capability": "security.identity",
+      "range": "^1"
+    },
+    {
+      "capability": "security.permissions",
+      "range": "^1"
     },
     {
       "capability": "tenancy.administration",

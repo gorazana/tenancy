@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/tenancy/domain"
 )
 
@@ -64,7 +64,7 @@ func TestProviderFailureAndMalformedAccountsNeverGrantMembership(t *testing.T) {
 		t.Fatalf("directory outage changed metadata: %d, %v", count, err)
 	}
 	repo.directory.err = nil
-	repo.directory.rows[41] = corecontracts.LandlordAccount{ID: 42, Status: "active"}
+	repo.directory.rows[41] = security.Account{ID: 42, Active: true}
 	if member, err := repo.IsMember(ctx, tenant.ID, 41); err != nil || member {
 		t.Fatalf("mismatched provider identity granted membership: %v, %v", member, err)
 	}
@@ -103,7 +103,7 @@ func TestTenantDetailsBatchesProviderAccountsAndPreservesOrder(t *testing.T) {
 	if err := repo.AddMember(ctx, tenant.ID, 41); err != nil {
 		t.Fatal(err)
 	}
-	repo.directory.rows[43] = corecontracts.LandlordAccount{ID: 43, Name: "Deleted operator", Status: "active"}
+	repo.directory.rows[43] = security.Account{ID: 43, Name: "Deleted operator", Active: true}
 	if err := repo.AddMember(ctx, tenant.ID, 43); err != nil {
 		t.Fatal(err)
 	}

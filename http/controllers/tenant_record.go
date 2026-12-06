@@ -25,14 +25,9 @@ type recordInput struct {
 	OwnerEmail           string
 	OwnerReady           bool
 	OwnerInvitationReady bool
-	// Owner is the provisioned owner (people tab only); OwnerPassword is a
-	// generated password shown on this one render after create or reset.
-	Owner            *props.TenantOwner
-	OwnerPassword    string
-	OwnerUnavailable bool
-	StatusOptions    []props.Option
-	Checks           []props.SetupCheck
-	DatabaseAlerts   *props.Alert
+	StatusOptions        []props.Option
+	Checks               []props.SetupCheck
+	DatabaseAlerts       *props.Alert
 	// Database is shown only on the database tab, to operators who may
 	// migrate or transfer.
 	Database props.TenantDatabase
@@ -52,11 +47,7 @@ func recordPage(in recordInput) props.TenantPage {
 		Profile: profileProps(in.Profile), ProfileForm: in.ProfileForm, ProfileEmpty: in.Profile.Empty(), AddressLines: addressLines(in.Profile),
 		StatusOptions: in.StatusOptions, OldHost: in.OldHost, OwnerName: in.OwnerName, OwnerEmail: in.OwnerEmail, OwnerReady: in.OwnerReady,
 		OwnerInvitationReady: in.OwnerInvitationReady,
-		Owner:                in.Owner, OwnerUnavailable: in.OwnerUnavailable,
-		Checks: in.Checks, ChecksTotal: len(in.Checks), DatabaseAlerts: in.DatabaseAlerts,
-	}
-	if in.OwnerPassword != "" && in.Owner != nil {
-		page.OneTimeReveal = &props.OneTimeReveal{Name: in.Owner.Name, Email: in.Owner.Email, Value: in.OwnerPassword}
+		Checks:               in.Checks, ChecksTotal: len(in.Checks), DatabaseAlerts: in.DatabaseAlerts,
 	}
 	for _, domain := range in.Details.Domains {
 		page.Domains = append(page.Domains, props.TenantDomain{Host: domain.Host, Primary: domain.Primary})

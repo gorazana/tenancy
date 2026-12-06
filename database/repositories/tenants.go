@@ -10,7 +10,8 @@ import (
 	"github.com/goravel/framework/contracts/database/orm"
 	"github.com/goravel/framework/database/db"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/database/entities"
 	"github.com/gorazana/tenancy/database/mappers"
@@ -23,7 +24,7 @@ import (
 type Tenants struct {
 	query    func(context.Context) orm.Query
 	shared   string
-	accounts corecontracts.LandlordAccountDirectory
+	accounts security.Accounts
 }
 
 var (
@@ -33,13 +34,14 @@ var (
 
 // NewTenants uses the landlord (default) ORM connection. No request ever
 // changes Goravel's process-wide default connection, including requests on
-// isolated tenant DBs.
-func NewTenants(database orm.Orm, sharedConnection string, accounts corecontracts.LandlordAccountDirectory) (*Tenants, error) {
+// isolated tenant DBs. Operators are installation accounts of
+// security.accounts.
+func NewTenants(database orm.Orm, sharedConnection string, accounts security.Accounts) (*Tenants, error) {
 	if database == nil || sharedConnection == "" {
 		return nil, domain.ErrInvalid
 	}
 	if accounts == nil {
-		return nil, errors.New("tenancy requires the landlord account directory capability")
+		return nil, errors.New("tenancy requires the security.accounts capability")
 	}
 	config := database.Config()
 	if config.Driver != "SQLite" && config.Driver != "PostgreSQL" {
@@ -48,21 +50,42 @@ func NewTenants(database orm.Orm, sharedConnection string, accounts corecontract
 	return &Tenants{query: func(ctx context.Context) orm.Query { return database.WithContext(ctx).Query() }, shared: sharedConnection, accounts: accounts}, nil
 }
 
-// account reads only the provider's credential-free landlord projection. A
-// provider failure or a malformed projection never grants membership access.
-func (r *Tenants) account(ctx context.Context, id uint) (corecontracts.LandlordAccount, bool, error) {
-	if r.accounts == nil {
-		return corecontracts.LandlordAccount{}, false, errors.New("tenancy requires the landlord account directory capability")
-	}
+// account reads only the provider's credential-free installation account. A
+// provider failure or a malformed answer never grants membership access.
+func (r *Tenants) account(ctx context.Context, id uint) (security.Account, bool, error) {
 	if id == 0 {
-		return corecontracts.LandlordAccount{}, false, nil
+		return security.Account{}, false, nil
 	}
-	accounts, err := r.accounts.LandlordAccountsByID(ctx, []uint{id})
+	accounts, err := r.operators(ctx, []uint{id})
 	if err != nil {
-		return corecontracts.LandlordAccount{}, false, err
+		return security.Account{}, false, err
 	}
 	account, exists := accounts[id]
-	return account, exists && account.ID == id, nil
+	return account, exists, nil
+}
+
+// operators finds installation accounts by id in installation scope, whatever
+// tenant ctx is in (operators are never tenant accounts). Unknown ids and
+// answers under another id are omitted.
+func (r *Tenants) operators(ctx context.Context, ids []uint) (map[uint]security.Account, error) {
+	if r.accounts == nil {
+		return nil, errors.New("tenancy requires the security.accounts capability")
+	}
+	wanted := make([]kernelscope.ActorID, 0, len(ids))
+	for _, id := range ids {
+		wanted = append(wanted, kernelscope.ActorID(id))
+	}
+	found, err := r.accounts.Find(kernelscope.WithTenant(ctx, 0), wanted...)
+	if err != nil {
+		return nil, err
+	}
+	accounts := make(map[uint]security.Account, len(found))
+	for _, id := range ids {
+		if account, ok := found[kernelscope.ActorID(id)]; ok && account.ID == kernelscope.ActorID(id) {
+			accounts[id] = account
+		}
+	}
+	return accounts, nil
 }
 
 // transaction runs fn in one landlord transaction.
@@ -269,7 +292,7 @@ func (r *Tenants) ListForUser(ctx context.Context, userID uint) ([]domain.Tenant
 	if err != nil {
 		return nil, err
 	}
-	if !exists || account.Status != "active" {
+	if !exists || !account.Active {
 		return []domain.Tenant{}, nil
 	}
 	// (tenant_id, user_id) is the access key, so the join yields one row per tenant.
@@ -279,7 +302,7 @@ func (r *Tenants) ListForUser(ctx context.Context, userID uint) ([]domain.Tenant
 }
 func (r *Tenants) IsMember(ctx context.Context, tenantID, userID uint) (bool, error) {
 	account, exists, err := r.account(ctx, userID)
-	if err != nil || !exists || account.Status != "active" {
+	if err != nil || !exists || !account.Active {
 		return false, err
 	}
 	return r.query(ctx).Model(&entities.Membership{}).

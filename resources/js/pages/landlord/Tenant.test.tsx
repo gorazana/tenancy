@@ -134,6 +134,7 @@ const props: TenantPage = {
   owner_name: '',
   owner_email: '',
   owner_ready: true,
+  owner_invitation_ready: true,
   checks: [
     {
       label: 'Organisation is active',
@@ -231,76 +232,23 @@ describe('Tenant record', () => {
       screen.queryByRole('button', { name: 'Archive Organisation' }),
     ).not.toBeInTheDocument()
   })
-  it('creates the owner from name and email only; the password is generated', () => {
+  it('invites the owner from name and email only; no password is chosen or shown', () => {
     vi.mocked(router.post).mockClear()
     show({ tab: 'people' })
     const section = screen.getByRole('region', { name: /^Organisation owner/ })
     expect(within(section).queryByLabelText(/password/i)).not.toBeInTheDocument()
-    expect(
-      within(section).getByText('A temporary password is generated and shown once.'),
-    ).toBeInTheDocument()
     fireEvent.change(within(section).getByLabelText('Name'), {
       target: { value: 'Owner' },
     })
     fireEvent.change(within(section).getByLabelText('Email'), {
       target: { value: 'owner@example.test' },
     })
-    fireEvent.click(within(section).getByRole('button', { name: 'Create owner' }))
+    fireEvent.click(within(section).getByRole('button', { name: 'Send invitation' }))
     expect(router.post).toHaveBeenCalledWith(
-      '/admin/tenants/1/owner',
+      '/admin/tenants/1/owner/invitation',
       { owner_name: 'Owner', owner_email: 'owner@example.test' },
       expect.any(Object),
     )
-  })
-  it('describes an existing owner and resets the password only after confirmation', async () => {
-    vi.mocked(router.post).mockClear()
-    show({
-      tab: 'people',
-      owner: { name: 'Owner Example', email: 'owner@example.test', status: 'inactive', password_change_required: true },
-    })
-    const section = screen.getByRole('region', { name: /^Organisation owner/ })
-    expect(section.querySelector('form[action="/admin/tenants/1/owner"]')).toBeNull()
-    expect(within(section).getByText('Owner Example')).toBeInTheDocument()
-    expect(within(section).getByText('owner@example.test')).toBeInTheDocument()
-    expect(within(section).getByText('Must change password')).toBeInTheDocument()
-    // The owner account's own status, not inferred from the password flag.
-    expect(within(section).getByText('Inactive')).toHaveAttribute('data-tone')
-    fireEvent.click(within(section).getByRole('button', { name: 'Reset password' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('They will be signed out everywhere.')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(router.post).not.toHaveBeenCalled()
-    fireEvent.click(within(section).getByRole('button', { name: 'Reset password' }))
-    fireEvent.click(
-      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reset password' }),
-    )
-    await waitFor(() =>
-      expect(router.post).toHaveBeenCalledWith(
-        '/admin/tenants/1/owner/password',
-        {},
-        expect.any(Object),
-      ),
-    )
-  })
-  it('shows an active owner and the one-time password with a copy button', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    const { container } = show({
-      tab: 'people',
-      owner: { name: 'Owner Example', email: 'owner@example.test', status: 'active', password_change_required: false },
-      one_time_reveal: { name: 'Owner Example', email: 'owner@example.test', value: 'Synthetic7Temp9x' },
-    })
-    expect(screen.getByText('Active')).toBeInTheDocument()
-    const reveal = screen.getByRole('region', { name: 'Temporary password — shown once' })
-    expect(reveal).toHaveAccessibleDescription(
-      'Share it securely. They must choose a new password when they first sign in.',
-    )
-    expect(within(reveal).getByText('Synthetic7Temp9x')).toHaveAttribute('data-one-time-secret')
-    fireEvent.click(within(reveal).getByRole('button', { name: 'Copy temporary password' }))
-    await waitFor(() => expect(within(reveal).getByRole('status')).toHaveTextContent('Copied'))
-    expect(writeText).toHaveBeenCalledWith('Synthetic7Temp9x')
-    expect((await axe.run(container)).violations).toEqual([])
   })
   it('marks the primary domain and offers to make another one primary', async () => {
     vi.mocked(router.post).mockClear()
@@ -375,7 +323,7 @@ it('hides every ordinary write form during a transfer, even with grants', () => 
     for (const suffix of [
       '/archive',
       '/status',
-      '/owner',
+      '/owner/invitation',
       '/domains',
       '/profile',
       '/logo',
@@ -396,8 +344,8 @@ it('keeps the domain and owner native form endpoints and inputs', () => {
   expect(domain?.querySelector('input[name="host"]')).not.toBeNull()
   cleanup()
   const people = show({ tab: 'people' })
-  const owner = people.container.querySelector('form[action="/admin/tenants/1/owner"]')
+  const owner = people.container.querySelector('form[action="/admin/tenants/1/owner/invitation"]')
   expect(owner).toBeInstanceOf(HTMLFormElement)
-  expect(owner?.getAttribute('action')).toBe('/admin/tenants/1/owner')
+  expect(owner?.getAttribute('action')).toBe('/admin/tenants/1/owner/invitation')
   expect(owner?.querySelector('input[name="owner_name"]')).not.toBeNull()
 })

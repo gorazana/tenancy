@@ -33,10 +33,10 @@ func NewController(manage *usecases.Manage, resolve *usecases.Resolve, transfer 
 }
 
 // operator returns the signed-in landlord operator on a configured landlord
-// host. Tenant hosts never reach here authenticated (LandlordUserID rejects
+// host. Tenant hosts never reach here authenticated (SignedInOperator rejects
 // tenant scope); the host check is defence in depth, as in LandlordController.
 func (c *Controller) operator(ctx contractshttp.Context) (uint, contractshttp.Response) {
-	id, err := corehttp.LandlordUserID(ctx)
+	id, err := middleware.SignedInOperator(ctx)
 	if err != nil {
 		return 0, corehttp.UnauthorizedResponse(ctx)
 	}
@@ -107,7 +107,7 @@ func (c *Controller) Create(ctx contractshttp.Context) contractshttp.Response {
 	if requests.Decode(ctx, &input) != nil {
 		return corehttp.ValidationResponse(ctx)
 	}
-	actor, _ := corehttp.LandlordUserID(ctx)
+	actor, _ := middleware.SignedInOperator(ctx)
 	if input.OwnerID == 0 {
 		input.OwnerID = actor
 	}

@@ -1,23 +1,23 @@
-# Create the first owner account
+# Invite the first owner
 
-Create the first account that can sign in to a managed space. This is separate from a platform operator account.
+Invite the first account that can sign in to a managed space. This is separate from a platform operator account.
 
 ## Steps
 
-1. Open the managed space for which you want to create the first owner.
-2. Select **People** and find the first-owner form.
-3. Enter the owner's name and email address. Set an initial password and enter it again in **Confirm password**.
+1. Open the managed space for which you want to invite the first owner, or name the owner while you create the space.
+2. Select **People** and find the owner invitation form.
+3. Enter the owner's name and email address.
 4. Submit the form and wait for confirmation.
-5. Share the sign-in details through your approved secure channel.
 
 ## What happens next
 
-The first owner account is created. Keep its credentials separate from your platform operator credentials.
+The owner receives an invitation email and chooses their own password from it. The owner holds every permission of the space. If they lose their password, they use the sign-in page's own password reset.
 
 ## Common problems
 
 - If the form says setup must be finished first, complete the access checklist before trying again.
-- If the form is unavailable, check your permissions and the record's current state.
-- Correct field errors before resubmitting. Do not put passwords in a support ticket or ordinary shared message.
+- If invitations are unavailable, the sign-in provider cannot send invitations yet: configure email delivery first.
+- If the email is already used in the space, that account is left unchanged.
+- Correct field errors before resubmitting. Never put passwords in a support ticket or ordinary shared message.
 
 [Open the managed spaces](/admin/tenants)

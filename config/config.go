@@ -61,7 +61,6 @@ func Resolve(config contractsconfig.Config) (Placement, error) {
 		"default_host":            fmt.Sprint(config.Env("TENANT_DEFAULT_HOST", "")),
 		"default_owner_email":     fmt.Sprint(config.Env("TENANT_DEFAULT_OWNER_EMAIL", "")),
 		"install_owner_name":      fmt.Sprint(config.Env("AUTH_SEED_NAME", "Administrator")),
-		"install_owner_password":  fmt.Sprint(config.Env("AUTH_SEED_PASSWORD", "")),
 		"shared_connection":       shared,
 		"lock_directory":          directory,
 		// PostgreSQL advisory-lock sessions per process (PERF-004). Each

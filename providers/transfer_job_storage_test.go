@@ -15,7 +15,7 @@ import (
 	gormio "gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/database/entities"
@@ -44,9 +44,9 @@ func (transferGrammar) CompileJsonColumnsUpdate(values map[string]any) (map[stri
 	return values, nil
 }
 
-type transferAccounts struct{}
+type transferAccounts struct{ security.Accounts }
 
-func (transferAccounts) LandlordAccountsByID(context.Context, []uint) (map[uint]corecontracts.LandlordAccount, error) {
+func (transferAccounts) Find(context.Context, ...scope.ActorID) (map[scope.ActorID]security.Account, error) {
 	return nil, fmt.Errorf("unexpected account-directory lookup during an admitted transfer")
 }
 

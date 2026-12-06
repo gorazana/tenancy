@@ -16,6 +16,10 @@ type TenantInput struct {
 	// Purpose is set only at creation (domain.PurposePlatformSite for the
 	// reserved platform-site tenant); updates never change it.
 	Purpose string
+	// OwnerName and OwnerEmail, when OwnerEmail is set at creation, invite
+	// the tenant's owner through security.accounts (ADR-23 R43). Storage
+	// ignores them; updates never read them.
+	OwnerName, OwnerEmail string
 }
 type TenantQuery struct {
 	Search, Status, TierCode string

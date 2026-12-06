@@ -98,6 +98,20 @@ export function TenantDrawer({ drawer }: { drawer: Model }) {
           </div>
         </DrawerSection>
         {drawer.creating && (
+          <DrawerSection aria-labelledby="tenant-owner">
+            <DrawerSectionHeader glyph="tenant" titleId="tenant-owner" title={t('tenancy.tenant_owner')}
+              description={t('tenancy.owner_invitation_optional')}/>
+            <div className="ui-form-grid">
+              <Field id="owner_name" name="owner_name" label={t('tenancy.name')} value={form.data.owner_name}
+                maxLength={100} autoComplete="off" error={form.errors.owner_name}
+                onChange={(e) => form.setData('owner_name', e.target.value)} />
+              <Field id="owner_email" name="owner_email" label={t('tenancy.email')} type="email" value={form.data.owner_email}
+                maxLength={255} autoComplete="off" error={form.errors.owner_email}
+                onChange={(e) => form.setData('owner_email', e.target.value)} />
+            </div>
+          </DrawerSection>
+        )}
+        {drawer.creating && (
           <DrawerSection
             aria-labelledby="tenant-storage"
           >

@@ -111,6 +111,8 @@ const drawer: NonNullable<TenantsPage['drawer']> = {
     license_ends_at: '',
     storage: 'shared',
     server: '',
+    owner_name: '',
+    owner_email: '',
   },
   can_isolate: true,
   servers: [

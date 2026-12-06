@@ -16,7 +16,8 @@ import (
 	gormio "gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -40,28 +41,39 @@ type fixture struct {
 // Account state belongs to a separate provider. Deliberately no authentication
 // tables are created in the repository's SQL database.
 type accountDirectory struct {
-	rows  map[uint]corecontracts.LandlordAccount
+	security.Accounts
+	rows  map[uint]security.Account
 	err   error
 	calls [][]uint
 }
 
-func (d *accountDirectory) LandlordAccountsByID(ctx context.Context, ids []uint) (map[uint]corecontracts.LandlordAccount, error) {
-	d.calls = append(d.calls, append([]uint(nil), ids...))
+// Find answers installation accounts only: operators are never looked up in
+// a tenant's realm.
+func (d *accountDirectory) Find(ctx context.Context, ids ...kernelscope.ActorID) (map[kernelscope.ActorID]security.Account, error) {
+	call := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		call = append(call, uint(id))
+	}
+	d.calls = append(d.calls, call)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	result := make(map[uint]corecontracts.LandlordAccount)
-	for _, id := range ids {
+	if kernelscope.From(ctx).Tenant != 0 {
+		return nil, errors.New("operators looked up outside installation scope")
+	}
+	result := make(map[kernelscope.ActorID]security.Account)
+	for _, id := range call {
 		if account, ok := d.rows[id]; ok {
-			result[id] = account
+			result[kernelscope.ActorID(id)] = account
 		}
 	}
 	return result, d.err
 }
 
+// status sets the provider's active flag: only "active" is active.
 func (d *accountDirectory) status(id uint, status string) {
 	account := d.rows[id]
-	account.Status = status
+	account.Active = status == "active"
 	d.rows[id] = account
 }
 
@@ -111,9 +123,9 @@ func repositoryFixture(t *testing.T) fixture {
 			t.Fatal(err)
 		}
 	}
-	directory := &accountDirectory{rows: map[uint]corecontracts.LandlordAccount{
-		41: {ID: 41, Name: "First operator", Email: "first@example.test", Status: "active"},
-		42: {ID: 42, Name: "Second operator", Email: "second@example.test", Status: "active"},
+	directory := &accountDirectory{rows: map[uint]security.Account{
+		41: {ID: 41, Name: "First operator", Email: "first@example.test", Active: true},
+		42: {ID: 42, Name: "Second operator", Email: "second@example.test", Active: true},
 	}}
 	repo := &Tenants{shared: "shared", accounts: directory, query: func(ctx context.Context) orm.Query {
 		return goravelgorm.NewQuery(ctx, nil, contractsdatabase.Config{Driver: "sqlite"}, db.WithContext(ctx), testGrammar{sqlite.NewGrammar(nil, "")}, nil, nil, nil, nil)
@@ -468,7 +480,7 @@ func TestIDsAfterPagesNonArchivedTenants(t *testing.T) {
 	repo := repositoryFixture(t)
 	ctx := context.Background()
 	for id := uint(50); id <= 56; id++ {
-		repo.directory.rows[id] = corecontracts.LandlordAccount{ID: id, Status: "active"}
+		repo.directory.rows[id] = security.Account{ID: kernelscope.ActorID(id), Active: true}
 	}
 	var ids []uint
 	for i := range 7 {

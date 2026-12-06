@@ -3,8 +3,8 @@ package providers
 import (
 	"github.com/goravel/framework/contracts/foundation"
 	coreconsole "github.com/gorazana/core/console"
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/contracts/audit"
+	"github.com/gorazana/core/contracts/security"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/http/pipeline"
 	"github.com/gorazana/core/jobs"
@@ -24,7 +24,7 @@ func (p *TenancyProvider) registerLifecycle(app foundation.Application) {
 	audit.Types.Add(registrar, usecases.AuditTypes...)
 	// Database moves run as background jobs when a Jobs module is present
 	// (PERF-003): they outlive the request deadline and survive restarts.
-	checker, err := makeService[corecontracts.PermissionChecker](app, corecontracts.PermissionCheckerBinding)
+	checker, err := makeService[security.Permissions](app, security.PermissionsBinding)
 	if err != nil {
 		panic(transferUnavailable(err))
 	}

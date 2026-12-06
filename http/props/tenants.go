@@ -102,6 +102,10 @@ type TenantForm struct {
 	LicenseEndsAt   string `json:"license_ends_at"`
 	Storage         string `json:"storage"`
 	Server          string `json:"server"`
+	// OwnerName and OwnerEmail optionally name the owner invited when the
+	// tenant is created (ADR-23 R43).
+	OwnerName  string `json:"owner_name"`
+	OwnerEmail string `json:"owner_email"`
 }
 type ServerOption struct {
 	Key   string `json:"key"`

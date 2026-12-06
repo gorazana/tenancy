@@ -2,11 +2,13 @@
 
 Standalone Go package `github.com/gorazana/tenancy`, extracted from
 `elcomware/enterprise-starter` main at `d1e7d9d1d755615f44a76e916f890f6414802610`.
-The module key remains `tenancy`; this branch prepares package version `0.5.0`.
-It targets the Core 0.8 runtime line (`core: ^0.8.0`) with schema-2 metadata.
+The module key remains `tenancy`; this branch prepares package version `0.6.0`.
+It targets the Core 0.9 runtime line (`core: ^0.9.0`) with schema-2 metadata.
 Application installation requires a Gorazana CLI compatible with that runtime line.
 
-Core `v0.8.0` and Tenancy `v0.5.0` form a planned coordinated next-minor release.
+Core `v0.9.0` and Tenancy `v0.6.0` form a planned coordinated next-minor release
+(migration-plan step 14, security ports: ADR-23 R39–R44, R59). See the
+[changelog](#changelog).
 The source checkpoint keeps the existing `go.mod` dependency pin until the
 coherent Core candidate is available. Release verification must use that candidate
 and complete the coordinated generated-application gates before stable tags.
@@ -44,7 +46,9 @@ Import `github.com/gorazana/tenancy/facades` and call `facades.Manager()` in a b
 - [Extending](#extending)
 - [Testing](#testing)
 - [Limitations](#limitations)
+- [Changelog](#changelog)
 - [See also](#see-also)
+- [Changelog](#changelog)
 
 ## What it does
 
@@ -98,11 +102,11 @@ is the `AUTH_SEED_EMAIL` account. The seeded administrator receives explicit
 
 1. Open `http://localhost:3000/admin/tenants` and sign in with
    `AUTH_SEED_EMAIL` and `AUTH_SEED_PASSWORD`.
-2. Open the tenant, go to the People tab and provision the tenant owner. Copy
-   the temporary password; it is shown once.
-3. Open `http://acme.localhost:3000/login` and sign in with the owner's email
-   and that temporary password. The owner chooses a new password at first
-   sign-in.
+2. Open the tenant, go to the People tab and invite the tenant owner (or name
+   the owner when you create the tenant). The identity provider emails the
+   invitation.
+3. The owner opens the invitation link, chooses their own password and signs
+   in on `http://acme.localhost:3000/login`.
 
 ## Concepts
 
@@ -120,29 +124,32 @@ is the `AUTH_SEED_EMAIL` account. The seeded administrator receives explicit
 ### Identity provider contract
 
 Tenancy declares capability requirements, without requiring a module named
-`access` or a Go dependency on Defender. The application must install one
-provider for these Core bindings:
+`access` or a Go dependency on Defender. The application must install a
+provider for these Core security ports (`github.com/gorazana/core/contracts/security`,
+ADR-23 R39):
 
-| Binding | Required capability | Use |
+| Binding | Port | Use |
 | --- | --- | --- |
-| `security.landlord_accounts` | `LandlordAccounts` and `LandlordAccountDirectory` | CLI owner lookup, membership checks, operator displays and restore ownership |
-| `security.tenant_accounts` | `TenantAccounts` | Tenant owner provisioning, inspection and password reset |
-| `security.current_identity` | `CurrentIdentity` | Resolve the authenticated account in the current realm |
-| `security.permission_checker` | `PermissionChecker` | Explicit permission checks |
-| `security.tenant_permissions` | Optional `TenantPermissionInstaller` | Install registered tenant permission catalogues |
+| `security.identity` | `Identity` | Core's `core.identity` stage puts the signed-in actor in `scope.From(ctx).Actor` |
+| `security.permissions` | `Permissions` | Gate abilities (core `authz`), the transfer job's and read source's explicit checks |
+| `security.accounts` | `Accounts` | Operator lookups (`Find`, `ByEmail` in installation scope) and owner invitations (`Invite` with `Owner: true` in the tenant's scope) |
+| `security.catalogue` | Optional `Catalogue` | A new tenant's permission catalogue, synced by core's `authz.SyncCatalogues` in its scope |
 
-`LandlordAccountDirectory` is an additional interface implemented by the value
-at `security.landlord_accounts`; it is not a second binding. It returns a batch
-of credential-free `LandlordAccount` projections containing ID, name, email and
-status. The provider always reads its landlord realm, omits missing or deleted
-accounts, and normalizes its legacy active status values to `"active"`.
-Tenancy grants membership effect only for that explicit status. Empty, unknown
-or inactive statuses deny access. Directory failures propagate, and a missing
-directory capability prevents repository construction.
+Requests read the actor from `scope.From(ctx).Actor`; an installation request
+is one with `scope.From(ctx).Tenant == 0`. Platform pages accept only an
+installation actor, and an identity store that cannot answer gives 503 without
+signing anyone out.
+
+Operators are installation accounts. `security.accounts` answers
+`Find` with credential-free `Account` values (ID, name, email, `Active`);
+Tenancy always asks in installation scope, whatever tenant the request is in.
+Missing or deleted accounts are omitted, and membership takes effect only for
+an active account. Directory failures propagate, and an unbound
+`security.accounts` prevents repository construction.
 
 Tenancy stores account identifiers in `tenant_landlord_access` and validates
 accounts through the provider. Its SQL repositories never join authentication
-tables. Operator detail pages fetch all member account projections in one batch
+tables. Operator detail pages fetch all member accounts in one batch
 and omit deleted accounts while retaining inactive operators for administration.
 Creating or adding membership checks account existence; membership reads recheck
 active status, so an account deleted or suspended afterward loses access even
@@ -153,8 +160,8 @@ foreign key while preserving memberships and the tenant foreign key. SQLite
 rebuilds the table transactionally, preserving its columns, constraints,
 indexes and triggers; PostgreSQL drops the account constraint atomically.
 Rollback retains this provider-neutral boundary because a replacement provider
-may not own any SQL account table. Custom repository construction now supplies
-`LandlordAccountDirectory` to `repositories.NewTenants`.
+may not own any SQL account table. Custom repository construction supplies
+`security.Accounts` to `repositories.NewTenants`.
 
 ### Host resolution and sign-in
 
@@ -508,53 +515,47 @@ Every module contributes its catalogue from its provider's `Register` with
 The tenant catalogue includes declarations whose `Available` is
 `security.TenantOnly` (the default) or `security.Everywhere`; it excludes
 `security.InstallationOnly`. Names have three segments and belong to the
-registering module. Tenancy installs the registered tenant catalogue through
-the optional Core `TenantPermissionInstaller` port
-(`security.tenant_permissions`), in the tenant's store and under its
-operation lock:
+registering module. Tenancy syncs a tenant's catalogue with core's
+`authz.SyncCatalogues` in the tenant's scope and store, under its operation
+lock (ADR-23 R42). It is a no-op without a bound `security.catalogue`:
 
 - when a tenant is created, by every path (`/admin/tenants`,
   `POST /api/admin/tenants`, `tenant:create`), after its store is migrated;
-- when its owner is provisioned, which also grants the owner role all of them.
+- after its owner is invited.
 
-So a new tenant's owner sees every installed module at once. Licensing stays
-separate: a module disabled for the tenant (or the installation) keeps its
-installed permissions, but its abilities deny, so it stays hidden.
+Syncing never removes a permission or a grant. The tenant's owner holds every
+permission of the tenant's catalogue, synced before or after the invitation
+(owner standing, ADR-23 R43), so a new tenant's owner sees every installed
+module at once. Licensing stays separate: a module disabled for the tenant (or
+the installation) keeps its synced permissions, but its abilities deny, so it
+stays hidden.
 
 For existing tenants (upgrades, newly added modules) use `tenant:permissions`.
-It is idempotent and never removes a grant. `tenant:migrate --all` runs it at
-the end without granting: new permissions appear in every tenant, and owners
-keep explicit-grant semantics. Grant them from the roles page, or run
-`tenant:permissions --all --grant-owner` on purpose. Per-module
-`<module>:permissions` commands still install one catalogue.
+It is idempotent and grants nothing. `tenant:migrate --all` runs it at the
+end. Accounts other than the owner hold only what they are granted.
 
 ### Tenant owner
 
-Tenants need no seeding: the first account is the tenant owner, created on
-the People tab.
+Tenants need no seeding: the first account is the tenant owner, invited
+through `security.accounts` (ADR-23 R43).
 
-- The operator gives only a name and an email. The provider creates the
-  tenant-only owner and its grants, generates a temporary password
-  and shows it once on the People tab (`one_time_reveal`). The owner chooses
-  their own password at first sign-in.
-- `POST /admin/tenants/{id}/owner/password` resets a lost owner password the
-  same way and signs the owner out everywhere.
-- Both run under the tenant's exclusive operation lock through
-  `core/contracts.TenantAccounts` and are audited without the value.
-  Passwords are never put in flash data or response payloads.
+- The operator gives only a name and an email, on the create form or the
+  People tab (`POST /admin/tenants/{id}/owner/invitation`). Tenancy calls
+  `Accounts.Invite(ctx, security.Invitation{Name, Email, Owner: true})` in the
+  tenant's scope and store, under its exclusive operation lock. The provider
+  creates the account with owner standing and sends its own invitation; the
+  owner chooses a password there. No password crosses the port, and none is
+  shown, flashed or returned.
+- A provider that cannot invite answers `errs.Unsupported`: the People tab
+  says invitations are unavailable, and a tenant created with an owner is
+  still created; the response says no invitation was sent. An email already
+  in the tenant answers `errs.Conflict` and that account is not changed.
+- Owner recovery is the provider's own password reset. Tenancy no longer
+  shows the owner or resets their password.
+- The invitation is audited (`tenancy.owner.invitation_requested`).
 - No landlord identity or sample user is copied into the tenant. Later tenant
   users and roles are managed through the provider's administration on the tenant
   host.
-
-**Invitation.** When Notifications reports a configured mail provider, the
-owner section also offers an invitation (`POST
-/admin/tenants/{id}/owner/invitation`). Log delivery does not count as email.
-The invitation uses the provider's optional `TenantOwnerInvitations` capability.
-Defender supplies a seven-day recovery link through which the owner chooses a
-password; no password is emailed. It can be
-resent while the account is pending. Active or inactive owners are not
-silently replaced. Without mail delivery, the one-time temporary password
-flow stays available. Configure providers in Notifications.
 
 ### Tenant profile and logo
 
@@ -1007,9 +1008,7 @@ identify tenants inside authorised landlord management.
 | GET | `/admin/tenants/{id}` | `tenancy.tenants.show` | `tenancy.tenants.view` |
 | GET | `/admin/tenants/{id}/edit` | `tenancy.tenants.edit` | `tenancy.tenants.update` |
 | POST | `/admin/tenants/{id}` | `tenancy.tenants.update` | `tenancy.tenants.update` |
-| POST | `/admin/tenants/{id}/owner` | `tenancy.tenants.owner` | `tenancy.tenants.update` |
 | POST | `/admin/tenants/{id}/owner/invitation` | `tenancy.tenants.owner_invitation` | `tenancy.tenants.update` |
-| POST | `/admin/tenants/{id}/owner/password` | `tenancy.tenants.owner_password` | `tenancy.tenants.update` |
 | POST | `/admin/tenants/{id}/profile` | `tenancy.tenants.profile` | `tenancy.tenants.update` |
 | GET | `/admin/tenants/{id}/logo` | `tenancy.logos.show` | `tenancy.tenants.view` |
 | POST | `/admin/tenants/{id}/logo` | `tenancy.logos.store` | `tenancy.tenants.update` |
@@ -1114,7 +1113,7 @@ rows without granting them.
 | --- | --- |
 | `tenancy.tenants.view` | View and manage the tenant directory |
 | `tenancy.tenants.create` | Create tenants |
-| `tenancy.tenants.update` | Suspend or reactivate tenants, edit them, provision the owner, edit the profile and logo, restore |
+| `tenancy.tenants.update` | Suspend or reactivate tenants, edit them, invite the owner, edit the profile and logo, restore |
 | `tenancy.tenants.delete` | Archive tenants |
 | `tenancy.domains.create` | Assign domains and choose the primary domain |
 | `tenancy.domains.delete` | Remove domains |
@@ -1143,7 +1142,7 @@ storage.
 | --- | --- |
 | `tenant:create --name --slug --domain --owner-email` | Create a tenant on shared storage with its first (primary) domain |
 | `tenant:migrate --tenant ID \| --all \| --landlord` | Migrate one tenant, shared storage and every tenant, or the landlord only (choose exactly one) |
-| `tenant:permissions --tenant ID \| --all [--grant-owner]` | Install every registered tenant catalogue; optionally grant it to each owner role |
+| `tenant:permissions --tenant ID \| --all` | Sync every installed module's permissions into one or every tenant's catalogue |
 | `tenant:transfer --tenant ID --connection NAME` | Move or resume a tenant's storage (`new`, `new:<server>` or a connection name) |
 | `tenant:databases [--prune]` | Check isolated databases; `--prune` deletes unused ones |
 
@@ -1153,7 +1152,7 @@ go run . artisan tenant:create --name "Acme" --slug acme \
 go run . artisan tenant:migrate --all        # shared storage and every tenant, then install catalogues
 go run . artisan tenant:migrate --tenant 1
 go run . artisan tenant:migrate --landlord   # same as artisan migrate
-go run . artisan tenant:permissions --tenant 1 --grant-owner
+go run . artisan tenant:permissions --tenant 1
 go run . artisan tenant:permissions --all
 go run . artisan tenant:transfer --tenant 1 --connection new         # new isolated database
 go run . artisan tenant:transfer --tenant 1 --connection new:premium # on a placement server
@@ -1164,11 +1163,14 @@ go run . artisan tenant:databases --prune
 
 `tenant:create` runs the same `Administration.Create` and `Manage.AddDomain`
 use cases as `/admin/tenants`, on shared storage, owned by the active
-landlord account with that email (Core port `LandlordAccounts`, supplied by the
-installed provider). `starter:init` uses it for the optional first tenant. If the
-domain already belongs to a tenant, it reports that tenant, installs any
-missing registered permissions and changes nothing else, so it is safe to
-re-run.
+installation account with that email (`security.Accounts.ByEmail` in
+installation scope, supplied by the installed provider). `starter:init` uses it
+for the optional first tenant. If the domain already belongs to a tenant, it
+reports that tenant, syncs its permission catalogue and changes nothing else,
+so it is safe to re-run. In single-organisation mode it also invites the
+organisation's owner (`tenancy.install_owner_name`, the same email) through
+`security.accounts`; a rerun finds the account (`errs.Conflict`) and changes
+nothing, and a provider that cannot invite leaves a warning.
 
 ### Retained-table database inspection
 
@@ -1423,8 +1425,8 @@ Windows verification runs only for tag pushes and manual workflow runs.
 
 To prepare a minor release, set `module.json`'s version to the next stable
 `0.N.0` version and include `[release:next-minor]` in the actual commit on
-`main`. The existing release baseline is `v0.4.0`, so the next release is
-`v0.5.0`. Then run the `ci` workflow manually on `main` with `release_minor`
+`main`. The existing release baseline is `v0.5.0`, so the next release is
+`v0.6.0`. Then run the `ci` workflow manually on `main` with `release_minor`
 set to `true`. The default is `false`; pushes and pull requests cannot create
 a release tag, even when their commit contains the marker.
 
@@ -1458,8 +1460,8 @@ A moved `main` requires a new workflow run for its current commit.
 
 ## See also
 
-- [Access](https://github.com/gorazana/defender): tenant accounts, roles and the
-  permission installer
+- [Access](https://github.com/gorazana/defender): the security ports
+  (identity, permissions, catalogue, accounts), tenant accounts and roles
 - [Settings](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/platform/settings/README.md): tenant settings and `/api/settings`
 - [Licensing](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/platform/licensing/README.md): modules and features per tier
 - [Jobs](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/platform/jobs/README.md): background transfers
@@ -1471,3 +1473,47 @@ A moved `main` requires a new workflow run for its current commit.
 - [Known limitations](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/docs/known-limitations.md)
 
 List pagination uses the shared workspace page-size choices (10, 25, 50, 100) and remembers the account’s choice where the list supports pagination.
+
+## Changelog
+
+### v0.6.0 (unreleased)
+
+Step 14 of the migration plan (security ports, ADR-23 R39–R44, R59), with Core
+`v0.9.0`.
+
+- **Breaking:** `module.json` requires `security.identity`,
+  `security.permissions` and `security.accounts` (`^1`) and optionally
+  `security.catalogue`, instead of `security.current_identity`,
+  `security.landlord_accounts`, `security.tenant_accounts`,
+  `security.permission_checker` and `security.tenant_permissions`.
+- **Breaking:** the tenant owner is invited with
+  `Accounts.Invite(..., security.Invitation{Owner: true})` in the tenant's
+  scope (R43). `POST /admin/tenants/{id}/owner` (temporary password) and
+  `POST /admin/tenants/{id}/owner/password` (reset) are removed, with the owner
+  summary and the one-time password on the People tab. Owner recovery is the
+  identity provider's own password reset. `usecases.ProvisionOwner` is
+  replaced by `usecases.OwnerInvitation`; the controller port
+  `OwnerProvisioner` by `OwnerInviter`.
+- Creating a tenant can name its owner (`owner_name`, `owner_email`); the
+  owner is invited after the tenant is created. `errs.Unsupported` or
+  `errs.Conflict` keeps the tenant and reports that no invitation was sent
+  (`usecases.ErrOwnerNotInvited`).
+- **Breaking:** tenant permission catalogues are synced with core's
+  `authz.SyncCatalogues` in the tenant's scope (R42) instead of the
+  `TenantPermissionInstaller` port. `usecases.NewPermissions` takes the sync
+  function; `Permissions.Execute` and `All` no longer grant or count.
+  `tenant:permissions --grant-owner` is removed: the owner holds every synced
+  permission.
+- **Breaking:** requests read the actor from `scope.From(ctx).Actor`
+  (`middleware.SignedIn`, `middleware.SignedInOperator`) instead of
+  `corehttp.UserID` and `LandlordUserID`. Gate abilities come from core's
+  `authz.Register`; Tenancy no longer registers them.
+- **Breaking:** `repositories.NewTenants` takes `security.Accounts`; operators
+  are looked up with `Accounts.Find` in installation scope and are members only
+  while `Active`.
+- The read source and the transfer job check `security.Permissions` for the
+  actor in scope.
+- **Breaking:** the `tenancy.install_owner_password` setting
+  (`AUTH_SEED_PASSWORD`) is removed: `tenant:create` in single-organisation
+  mode invites the owner instead of setting a password.
+- The tenant e2e spec for temporary owner passwords is removed with the feature.

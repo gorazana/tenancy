@@ -14,7 +14,7 @@ func TestModuleConstructionAndStoreInspectionArePassive(t *testing.T) {
 	t.Cleanup(func() { frameworkfoundation.App = previous })
 	descriptor := Module()
 	metadata := descriptor.Manifest()
-	if metadata.Key != "tenancy" || metadata.Version != "0.5.0" || !metadata.Protected {
+	if metadata.Key != "tenancy" || metadata.Version != "0.6.0" || !metadata.Protected {
 		t.Fatalf("static manifest = %#v", metadata)
 	}
 	providers := descriptor.Providers()

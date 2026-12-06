@@ -7,7 +7,7 @@ import (
 
 	"github.com/goravel/framework/contracts/foundation"
 	"github.com/goravel/framework/contracts/route"
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
 	tenancymodule "github.com/gorazana/tenancy"
@@ -17,7 +17,7 @@ import (
 // fakeauth fixture. Production authentication ports remain provider-neutral;
 // no test credentials or login endpoint are added to the application.
 type SyntheticIdentity interface {
-	PutLandlord(corecontracts.LandlordAccount)
+	PutLandlord(security.Account)
 	DeleteLandlord(uint)
 	Grant(context.Context, uint, ...string) error
 	WithTenantIdentity(context.Context, uint, uint) context.Context
@@ -43,7 +43,7 @@ func LandlordRoute(t *testing.T, app foundation.Application, email string) (rout
 	if !synthetic {
 		return app.MakeRoute(), false
 	}
-	identity.PutLandlord(corecontracts.LandlordAccount{ID: 41, Name: "Synthetic operator", Email: email, Status: "active"})
+	identity.PutLandlord(security.Account{ID: 41, Name: "Synthetic operator", Email: email, Active: true})
 	var permissions []string
 	for _, permission := range tenancymodule.Permissions() {
 		permissions = append(permissions, permission.Name)

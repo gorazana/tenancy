@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"app/tests/packages/tenancy/feature/fixture"
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
 	kernelscope "github.com/gorazana/core/kernel/scope"
@@ -58,7 +58,7 @@ func TestAlternativeProviderTenantMembershipAndRealmIsolation(t *testing.T) {
 	if tenants, err := repository.ListForUser(t.Context(), 42); err != nil || len(tenants) != 1 || tenants[0].ID != first {
 		t.Fatalf("provider account received incorrect tenants: %v, %v", tenants, err)
 	}
-	identity.PutLandlord(corecontracts.LandlordAccount{ID: 42, Name: "Inactive operator", Status: "inactive"})
+	identity.PutLandlord(security.Account{ID: 42, Name: "Inactive operator", Active: false})
 	if member, err := repository.IsMember(t.Context(), first, 42); err != nil || member {
 		t.Fatalf("inactive account retained membership effect: %v, %v", member, err)
 	}
@@ -74,7 +74,7 @@ func TestAlternativeProviderTenantMembershipAndRealmIsolation(t *testing.T) {
 	if err != nil || len(details.Operators) != 1 || details.Operators[0].UserID != 41 {
 		t.Fatalf("deleted operator appeared in administration: %+v, %v", details.Operators, err)
 	}
-	accounts, err := facades.Resolve[corecontracts.TenantAccounts](corecontracts.TenantAccountsBinding)
+	accounts, err := facades.Resolve[security.Accounts](security.AccountsBinding)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestAlternativeProviderTenantMembershipAndRealmIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctx := contracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(id)), tenant.Connection)
-		if _, _, err := accounts.ProvisionOwner(ctx, corecontracts.TenantOwnerInput{Name: "Synthetic owner", Email: fmt.Sprintf("owner-%d@example.test", id), Password: "test-only-password"}); err != nil {
+		if _, err := accounts.Invite(ctx, security.Invitation{Name: "Synthetic owner", Email: fmt.Sprintf("owner-%d@example.test", id), Owner: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

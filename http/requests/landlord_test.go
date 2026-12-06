@@ -30,7 +30,7 @@ func TestLandlordOwnerValidationNeverFlashesPasswords(t *testing.T) {
 	// PWD-01: the operator never chooses the owner's password; one sent
 	// anyway is neither read nor flashed back.
 	in, err := requests.ParseTenantOwner(landlordInput(map[string]string{"owner_name": "Ada", "owner_email": " ADA@EXAMPLE.TEST ", "owner_password": password, "owner_password_confirmation": "different"}))
-	if err != nil || in.Password != "" || in.Email != "ada@example.test" {
+	if err != nil || in != (requests.TenantOwner{Name: "Ada", Email: "ada@example.test"}) {
 		t.Fatalf("owner input = %#v %v", in, err)
 	}
 	_, err = requests.ParseTenantOwner(landlordInput(map[string]string{"owner_name": "Ada", "owner_email": "not-an-address", "owner_password": password}))

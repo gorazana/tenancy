@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"errors"
 	"github.com/gorazana/tenancy/config"
 	"github.com/gorazana/tenancy/domain"
@@ -9,8 +10,10 @@ import (
 
 	"github.com/goravel/framework/contracts/console"
 	"github.com/goravel/framework/contracts/console/command"
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/errs"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/usecases"
 )
@@ -59,19 +62,15 @@ func (*Create) Handle(ctx console.Context) error {
 		return errors.New("invalid organisation mode")
 	}
 	if existing, err := repo.FindByHost(ctx, host); err == nil && existing != nil {
-		// A rerun repairs an interrupted first run: installing the
-		// registered permission catalogues again is idempotent.
-		if _, err := permissions.Execute(ctx, existing.ID, true); err != nil {
+		// A rerun repairs an interrupted first run: syncing the tenant's
+		// permission catalogue again is idempotent.
+		if err := permissions.Execute(ctx, existing.ID); err != nil {
 			return err
 		}
 		ctx.Info("Tenant " + strconv.FormatUint(uint64(existing.ID), 10) + " (" + existing.Name + ") already uses " + host + "; nothing changed.")
 		return nil
 	}
-	accounts, err := facades.Resolve[corecontracts.LandlordAccounts](corecontracts.LandlordAccountsBinding)
-	if err != nil {
-		return err
-	}
-	ownerID, err := accounts.LandlordUserID(ctx, owner)
+	ownerID, err := operatorByEmail(ctx, owner)
 	if err != nil {
 		return err
 	}
@@ -124,11 +123,7 @@ func createSingle(ctx console.Context, repo contracts.Repository, permissions *u
 		return err
 	}
 	defer release()
-	accounts, err := facades.Resolve[corecontracts.LandlordAccounts](corecontracts.LandlordAccountsBinding)
-	if err != nil {
-		return err
-	}
-	ownerID, err := accounts.LandlordUserID(owned, owner)
+	ownerID, err := operatorByEmail(owned, owner)
 	if err != nil {
 		return err
 	}
@@ -175,38 +170,59 @@ func createSingle(ctx console.Context, repo contracts.Repository, permissions *u
 	} else if domain.PrimaryHost(domains[tenant.ID]) != host {
 		return errors.New("default organisation domain is inconsistent")
 	}
-	if _, err = permissions.Execute(owned, tenant.ID, true); err != nil {
+	if err = permissions.Execute(owned, tenant.ID); err != nil {
 		return err
 	}
-	storage, err := facades.Resolve[contracts.Storage](contracts.StorageBinding)
-	if err != nil {
+	if err = inviteSingleOwner(ctx, owned, repo, locks, permissions, tenant.ID, cfg.GetString("tenancy.install_owner_name"), owner); err != nil {
 		return err
-	}
-	tenantAccounts, err := facades.Resolve[corecontracts.TenantAccounts](corecontracts.TenantAccountsBinding)
-	if err != nil {
-		return err
-	}
-	provision := usecases.NewProvisionOwner(repo, storage, locks, tenantAccounts)
-	provision.SetPermissions(permissions)
-	current, found, err := provision.Owner(owned, tenant.ID)
-	if err != nil {
-		return err
-	}
-	if found && !strings.EqualFold(current.Email, owner) {
-		return errors.New("existing organisation owner is inconsistent")
-	}
-	if !found {
-		password := cfg.GetString("tenancy.install_owner_password")
-		if password == "" {
-			return errors.New("AUTH_SEED_PASSWORD is required to provision the first organisation owner")
-		}
-		if _, _, err = provision.Execute(owned, tenant.ID, corecontracts.TenantOwnerInput{Name: cfg.GetString("tenancy.install_owner_name"), Email: owner, Password: password}); err != nil {
-			return err
-		}
 	}
 	if err = config.PersistDefault(tenant.ID); err != nil {
 		return err
 	}
 	ctx.Success("Default organisation provisioned on " + host + ".")
 	return nil
+}
+
+// operatorByEmail finds the active installation account with this email
+// through security.accounts in installation scope (ADR-23 R43).
+func operatorByEmail(ctx context.Context, email string) (uint, error) {
+	accounts, err := facades.Resolve[security.Accounts](security.AccountsBinding)
+	if err != nil {
+		return 0, err
+	}
+	account, found, err := accounts.ByEmail(kernelscope.WithTenant(ctx, 0), email)
+	if err != nil {
+		return 0, err
+	}
+	if !found || !account.Active || account.ID == 0 {
+		return 0, errors.New("no active platform account uses --owner-email")
+	}
+	return uint(account.ID), nil
+}
+
+// inviteSingleOwner invites the organisation's owner through
+// security.accounts (ADR-23 R43); no password is set here, the provider
+// sends its own invitation. A rerun finds the account already in the
+// tenant (errs.Conflict) and changes nothing. A provider that cannot invite
+// leaves the organisation without an owner, reported as a warning.
+func inviteSingleOwner(ctx console.Context, owned context.Context, repo contracts.Repository, locks contracts.Locks, permissions *usecases.Permissions, id uint, name, email string) error {
+	storage, err := facades.Resolve[contracts.Storage](contracts.StorageBinding)
+	if err != nil {
+		return err
+	}
+	accounts, err := facades.Resolve[security.Accounts](security.AccountsBinding)
+	if err != nil {
+		accounts = nil
+	}
+	invitation := usecases.NewOwnerInvitation(repo, storage, locks, accounts)
+	invitation.SetPermissions(permissions)
+	_, err = invitation.Invite(owned, id, name, email)
+	switch errs.KindOf(err) {
+	case errs.Conflict:
+		return nil
+	case errs.Unsupported:
+		ctx.Warning("No owner invitation was sent: the identity provider cannot send invitations. Invite the owner from the organisation's People tab.")
+		return nil
+	}
+	return err
 }

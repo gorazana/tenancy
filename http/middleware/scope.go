@@ -52,8 +52,8 @@ func Scope() contractshttp.Middleware {
 
 // Identity seams for tests.
 var (
-	userID         = corehttp.UserID
-	landlordUserID = corehttp.LandlordUserID
+	userID         = SignedIn
+	landlordUserID = SignedInOperator
 )
 
 // refuseIdentity answers 401, or 503 with Retry-After when the identity

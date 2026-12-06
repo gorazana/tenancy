@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/usecases"
@@ -28,7 +29,7 @@ func labels(en, fr string) map[string]string { return map[string]string{"en": en
 // Admin is used only with the tenant ID derived from that scope.
 type CurrentProfile struct {
 	Admin       *usecases.Administration
-	Permissions corecontracts.PermissionChecker
+	Permissions security.Permissions
 }
 
 var _ corecontracts.ReadSource = (*CurrentProfile)(nil)
@@ -61,7 +62,10 @@ func (s *CurrentProfile) authorize(ctx context.Context, actor corecontracts.Read
 	if scope.Tenant == 0 || actor.UserID == 0 || s.Permissions == nil {
 		return kernelscope.Scope{}, corecontracts.ErrReadAccessDenied
 	}
-	allowed, err := s.Permissions.Allows(ctx, actor.UserID, profileAbility)
+	// The source's actor is checked in the tenant in scope, as the account
+	// the read runs for (security.Permissions reads it from scope).
+	asActor := kernelscope.WithActor(ctx, kernelscope.Actor{ID: kernelscope.ActorID(actor.UserID), Kind: kernelscope.User})
+	allowed, err := s.Permissions.Allows(asActor, profileAbility)
 	if err != nil {
 		return kernelscope.Scope{}, err
 	}

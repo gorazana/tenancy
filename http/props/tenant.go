@@ -18,54 +18,32 @@ type TenantPage struct {
 	Isolated        bool        `json:"isolated"`
 	// PlatformSite marks the reserved tenant holding the platform's public
 	// site: it cannot be archived or suspended and needs no domain.
-	PlatformSite         bool             `json:"platform_site"`
-	Restoring            bool             `json:"restoring"`
-	Busy                 bool             `json:"busy"`
-	Archived             bool             `json:"archived"`
-	Editable             bool             `json:"editable"`
-	Live                 bool             `json:"live"`
-	Can                  TenantAbilities  `json:"can"`
-	Domains              []TenantDomain   `json:"domains"`
-	Operators            []TenantOperator `json:"operators"`
-	Profile              TenantProfile    `json:"profile"`
-	ProfileForm          TenantProfile    `json:"profile_form"`
-	AddressLines         []string         `json:"address_lines"`
-	ProfileEmpty         bool             `json:"profile_empty"`
-	StatusOptions        []Option         `json:"status_options"`
-	OldHost              string           `json:"old_host"`
-	OwnerName            string           `json:"owner_name"`
-	OwnerEmail           string           `json:"owner_email"`
-	OwnerReady           bool             `json:"owner_ready"`
-	OwnerInvitationReady bool             `json:"owner_invitation_ready,omitempty"`
-	// Owner is the provisioned tenant owner, read on the people tab only.
-	Owner *TenantOwner `json:"owner,omitempty"`
-	// OneTimeReveal is the owner's generated temporary password, present on
-	// the one render after the owner was created or reset (PWD-01). It is the
-	// only credential the page ever receives.
-	OneTimeReveal *OneTimeReveal `json:"one_time_reveal,omitempty"`
-	// OwnerUnavailable reports that the tenant's store could not be read.
-	OwnerUnavailable bool            `json:"owner_unavailable,omitempty"`
-	Checks           []SetupCheck    `json:"checks"`
-	ChecksDone       int             `json:"checks_done"`
-	ChecksTotal      int             `json:"checks_total"`
-	DatabaseAlerts   *Alert          `json:"database_alerts,omitempty"`
-	Database         *TenantDatabase `json:"database,omitempty"`
-}
-
-// OneTimeReveal shows a generated temporary password once, with its account.
-type OneTimeReveal struct {
-	Name  string `json:"name"`
-	Email string `json:"email"`
-	Value string `json:"value"`
-}
-
-// TenantOwner describes the tenant's owner without any credential.
-type TenantOwner struct {
-	Name  string `json:"name"`
-	Email string `json:"email"`
-	// Status is the owner account's status (active, inactive, ...).
-	Status                 string `json:"status"`
-	PasswordChangeRequired bool   `json:"password_change_required"`
+	PlatformSite  bool             `json:"platform_site"`
+	Restoring     bool             `json:"restoring"`
+	Busy          bool             `json:"busy"`
+	Archived      bool             `json:"archived"`
+	Editable      bool             `json:"editable"`
+	Live          bool             `json:"live"`
+	Can           TenantAbilities  `json:"can"`
+	Domains       []TenantDomain   `json:"domains"`
+	Operators     []TenantOperator `json:"operators"`
+	Profile       TenantProfile    `json:"profile"`
+	ProfileForm   TenantProfile    `json:"profile_form"`
+	AddressLines  []string         `json:"address_lines"`
+	ProfileEmpty  bool             `json:"profile_empty"`
+	StatusOptions []Option         `json:"status_options"`
+	OldHost       string           `json:"old_host"`
+	OwnerName     string           `json:"owner_name"`
+	OwnerEmail    string           `json:"owner_email"`
+	OwnerReady    bool             `json:"owner_ready"`
+	// OwnerInvitationReady shows the owner invitation form (people tab):
+	// an identity provider that may invite is bound (ADR-23 R43).
+	OwnerInvitationReady bool            `json:"owner_invitation_ready,omitempty"`
+	Checks               []SetupCheck    `json:"checks"`
+	ChecksDone           int             `json:"checks_done"`
+	ChecksTotal          int             `json:"checks_total"`
+	DatabaseAlerts       *Alert          `json:"database_alerts,omitempty"`
+	Database             *TenantDatabase `json:"database,omitempty"`
 }
 
 type TenantAbilities struct {

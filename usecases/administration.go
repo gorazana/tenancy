@@ -3,6 +3,7 @@ package usecases
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	corecontracts "github.com/gorazana/core/contracts"
@@ -28,7 +29,11 @@ type Administration struct {
 	locks    contracts.Locks
 	profiles contracts.ProfileRepository
 	logos    contracts.LogoFiles
+	owners   *OwnerInvitation
 }
+
+// SetOwners makes Create invite the owner named in its input.
+func (a *Administration) SetOwners(owners *OwnerInvitation) { a.owners = owners }
 
 // SetProfiles enables tenant profiles and logos.
 func (a *Administration) SetProfiles(profiles contracts.ProfileRepository, logos contracts.LogoFiles) {
@@ -266,7 +271,23 @@ func (a *Administration) Create(ctx context.Context, in TenantInput) (*domain.Te
 	if err = a.done(ctx, "tenant.created", "tenant", id, in.Name, err, after(fields), nil); err != nil {
 		return tenant, err
 	}
-	return tenant, a.manage.installPermissions(ctx, tenant)
+	installed := a.manage.installPermissions(ctx, tenant)
+	return tenant, errors.Join(installed, a.inviteOwner(ctx, tenant, in))
+}
+
+// inviteOwner invites the owner named at creation in the new tenant's scope
+// (ADR-23 R43). The tenant stays whatever the answer: a provider that cannot
+// invite (errs.Unsupported) or an email already in the tenant (errs.Conflict,
+// the account unchanged) is reported with ErrOwnerNotInvited.
+func (a *Administration) inviteOwner(ctx context.Context, tenant *domain.Tenant, in TenantInput) error {
+	if tenant == nil || strings.TrimSpace(in.OwnerEmail) == "" {
+		return nil
+	}
+	_, err := a.owners.Invite(ctx, tenant.ID, in.OwnerName, in.OwnerEmail)
+	if err != nil && !errors.Is(err, ErrPermissionsNotInstalled) {
+		return fmt.Errorf("%w: %w", ErrOwnerNotInvited, err)
+	}
+	return err
 }
 func (a *Administration) mutate(ctx context.Context, id uint, fn func() error) error {
 	return a.manage.writable(ctx, id, fn)

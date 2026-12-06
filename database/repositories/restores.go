@@ -24,7 +24,7 @@ func (r *Tenants) RestoreTenant(ctx context.Context, operation string, actor uin
 	if err != nil {
 		return nil, err
 	}
-	if !exists || account.Status != "active" {
+	if !exists || !account.Active {
 		return nil, domain.ErrForbidden
 	}
 	var result *domain.Tenant

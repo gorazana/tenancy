@@ -15,6 +15,7 @@ import (
 	"github.com/goravel/framework/contracts/binding"
 	"github.com/goravel/framework/contracts/foundation"
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/core/module/manifest"
 	"github.com/gorazana/core/testing/fakes"
@@ -70,7 +71,7 @@ func TestOptionalProvidersFinalizeWithoutIntegrationBindings(t *testing.T) {
 					app.Instance(binding.Config, cfg)
 					admin := &usecases.Administration{}
 					checker := &struct {
-						corecontracts.PermissionChecker
+						security.Permissions
 					}{}
 					reads, documents := &integrationReadRegistry{}, &integrationDocumentRegistry{}
 					ports := &integrationPorts{values: map[string]any{}}
@@ -80,7 +81,7 @@ func TestOptionalProvidersFinalizeWithoutIntegrationBindings(t *testing.T) {
 						switch dependency {
 						case AdministrationBinding:
 							ports.values[dependency] = admin
-						case corecontracts.PermissionCheckerBinding:
+						case security.PermissionsBinding:
 							ports.values[dependency] = checker
 						}
 					}
@@ -151,8 +152,8 @@ func TestSelectedIntegrationRegistrationFailuresAreSafe(t *testing.T) {
 				app.Instance(corecontracts.ReadSourceRegistryBinding, reads)
 				app.Instance(corecontracts.DocumentRegistryBinding, documents)
 				app.Instance(AdministrationBinding, &usecases.Administration{})
-				app.Instance(corecontracts.PermissionCheckerBinding, &struct {
-					corecontracts.PermissionChecker
+				app.Instance(security.PermissionsBinding, &struct {
+					security.Permissions
 				}{})
 				err := optionalBootError(t, func() { tc.provider.Boot(app) })
 				assertIntegrationBootError(t, err, tc.binding)
@@ -186,7 +187,7 @@ func (*integrationPorts) Boot(foundation.Application) {}
 
 func integrationModule(t *testing.T, key string, provided []manifest.Capability, required []manifest.Requirement, providers ...foundation.ServiceProvider) module.Module {
 	t.Helper()
-	raw, err := json.Marshal(manifest.Manifest{Schema: 2, Key: key, Package: "example.test/" + key, Version: "1.0.0", Core: "^0.8.0", Title: key, Summary: "Integration fixture", Provides: provided, Requires: required})
+	raw, err := json.Marshal(manifest.Manifest{Schema: 2, Key: key, Package: "example.test/" + key, Version: "1.0.0", Core: "^0.9.0", Title: key, Summary: "Integration fixture", Provides: provided, Requires: required})
 	if err != nil {
 		t.Fatal(err)
 	}

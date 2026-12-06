@@ -94,46 +94,16 @@ export interface TenantPage {
   owner_name: string;
   owner_email: string;
   owner_ready: boolean;
+  /**
+   * OwnerInvitationReady shows the owner invitation form (people tab):
+   * an identity provider that may invite is bound (ADR-23 R43).
+   */
   owner_invitation_ready?: boolean;
-  /**
-   * Owner is the provisioned tenant owner, read on the people tab only.
-   */
-  owner?: TenantOwner;
-  /**
-   * OneTimeReveal is the owner's generated temporary password, present on
-   * the one render after the owner was created or reset (PWD-01). It is the
-   * only credential the page ever receives.
-   */
-  one_time_reveal?: OneTimeReveal;
-  /**
-   * OwnerUnavailable reports that the tenant's store could not be read.
-   */
-  owner_unavailable?: boolean;
   checks: SetupCheck[];
   checks_done: number /* int */;
   checks_total: number /* int */;
   database_alerts?: Alert;
   database?: TenantDatabase;
-}
-/**
- * OneTimeReveal shows a generated temporary password once, with its account.
- */
-export interface OneTimeReveal {
-  name: string;
-  email: string;
-  value: string;
-}
-/**
- * TenantOwner describes the tenant's owner without any credential.
- */
-export interface TenantOwner {
-  name: string;
-  email: string;
-  /**
-   * Status is the owner account's status (active, inactive, ...).
-   */
-  status: string;
-  password_change_required: boolean;
 }
 export interface TenantAbilities {
   update: boolean;
@@ -301,6 +271,12 @@ export interface TenantForm {
   license_ends_at: string;
   storage: string;
   server: string;
+  /**
+   * OwnerName and OwnerEmail optionally name the owner invited when the
+   * tenant is created (ADR-23 R43).
+   */
+  owner_name: string;
+  owner_email: string;
 }
 export interface ServerOption {
   key: string;

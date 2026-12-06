@@ -28,7 +28,7 @@ func (*SelfProfileController) authorize(ctx contractshttp.Context, ability strin
 	if kernelscope.From(ctx).Tenant == 0 {
 		return corehttp.NotFoundResponse(ctx)
 	}
-	if _, err := corehttp.UserID(ctx); err != nil {
+	if _, err := middleware.SignedIn(ctx); err != nil {
 		return unauthenticatedResponse(ctx)
 	}
 	if !facades.Gate(ctx).Allows(ability, nil) {
