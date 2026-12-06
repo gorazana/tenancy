@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  CORE_CANDIDATE: 1732258b21761fb34f91f35c1bc6329e2555caa2
+  CORE_CANDIDATE: 71f159bd9f628f976e7b5e9bab7afac37db88a8a
 
 jobs:
   testbench:
