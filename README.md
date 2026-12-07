@@ -2,14 +2,12 @@
 
 Standalone Go package `github.com/gorazana/tenancy`, extracted from
 `elcomware/enterprise-starter` main at `d1e7d9d1d755615f44a76e916f890f6414802610`.
-The module key remains `tenancy`; this branch prepares package version `0.5.0`.
-It targets the Core 0.8 runtime line (`core: ^0.8.0`) with schema-2 metadata.
-Application installation requires a Gorazana CLI compatible with that runtime line.
-
-Core `v0.8.0` and Tenancy `v0.5.0` form a planned coordinated next-minor release.
-The source checkpoint keeps the existing `go.mod` dependency pin until the
-coherent Core candidate is available. Release verification must use that candidate
-and complete the coordinated generated-application gates before stable tags.
+The module key remains `tenancy`; the package version is `0.5.0`.
+It targets the Core 0.8 runtime line (`core: ^0.8.0`) with schema-2 metadata
+and requires the released Core `v0.8.0` in `go.mod`. Install it with the Core
+0.8 CLI (v0.8.1 or later) together with an identity provider such as
+Defender v0.5.0. Go 1.26.11 and Goravel `v1.18.0` are required (the Core
+v0.8.2 CLI also accepts newer Go 1 releases).
 
 `TenancyReadSourcesProvider` and `TenancyDocumentVocabularyProvider` declare
 their optional registry requirements through `module.Integration.Integrates`.
@@ -73,13 +71,24 @@ This sign-in example uses the optional [Defender provider](https://github.com/go
 Another provider can implement the same Core security contracts and supply its
 own account provisioning and sign-in flow.
 
-The landlord seed creates the first landlord account from `AUTH_SEED_EMAIL`
-and `AUTH_SEED_PASSWORD`. `db:seed` fails with "AUTH_SEED_EMAIL and
-AUTH_SEED_PASSWORD must both be configured" when either is empty, so set both
-in `.env` first (for example `AUTH_SEED_EMAIL=admin@example.test`).
+Create an application with the Core v0.8 CLI and add Defender with Tenancy:
 
-Migrate and seed the landlord database, create a tenant owned by that seeded
-account, and migrate the tenant store:
+```bash
+go install github.com/gorazana/core/cmd/gorazana@v0.8.1
+gorazana new myapp
+cd myapp
+gorazana add defender@v0.5.0 tenancy@v0.5.0
+```
+
+The landlord seed creates the first landlord account from `AUTH_SEED_EMAIL`
+and `AUTH_SEED_PASSWORD`. Set both in `.env` first (for example
+`AUTH_SEED_EMAIL=admin@example.test`): without them the seeder skips the
+account, and setting only one is an error ("AUTH_SEED_EMAIL and
+AUTH_SEED_PASSWORD must both be configured").
+
+Run the first-run sequence (migrate, apply the module lifecycle, seed), create
+a tenant owned by the seeded account, then prepare the tenant stores and
+permission catalogues:
 
 ```bash
 go run . artisan migrate
@@ -88,7 +97,8 @@ go run . artisan db:seed
 go run . artisan tenant:create --name "Acme" --slug acme \
   --domain acme.localhost --owner-email admin@example.test   # = AUTH_SEED_EMAIL
 go run . artisan tenant:migrate --all
-npm run dev
+go run . artisan tenant:permissions --all --grant-owner
+gorazana dev
 ```
 
 `--owner-email` must name an active landlord account; on a fresh install that
