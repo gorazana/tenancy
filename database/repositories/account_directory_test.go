@@ -3,6 +3,8 @@ package repositories
 import (
 	"context"
 	"errors"
+	"github.com/gorazana/core/kernel/errs"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"reflect"
 	"testing"
 
@@ -68,7 +70,7 @@ func TestProviderFailureAndMalformedAccountsNeverGrantMembership(t *testing.T) {
 	if member, err := repo.IsMember(ctx, tenant.ID, 41); err != nil || member {
 		t.Fatalf("mismatched provider identity granted membership: %v, %v", member, err)
 	}
-	repo.accounts = nil
+	repo.accounts = func() security.Accounts { return nil }
 	if member, err := repo.IsMember(ctx, tenant.ID, 41); member || err == nil {
 		t.Fatalf("missing directory capability granted membership: %v, %v", member, err)
 	}
@@ -146,5 +148,48 @@ func TestRestoreOwnershipRechecksProviderAccount(t *testing.T) {
 	delete(repo.directory.rows, 41)
 	if _, err := repo.RestoreTenant(ctx, "another-operation", 41, true); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("deleted account created restore ownership: %v", err)
+	}
+}
+
+// ADR-23 R59.8.1/R59.8.2: without security.accounts only the User actor in
+// scope is known; naming another operator is Unsupported and writes nothing;
+// System creates a tenant with no operator.
+func TestUnboundAccountsKnowOnlyTheActorInScope(t *testing.T) {
+	repo := repositoryFixture(t)
+	repo.accounts = func() security.Accounts { return nil }
+	user := kernelscope.WithActor(t.Context(), kernelscope.Actor{Kind: kernelscope.User, ID: 5})
+	tenant, err := repo.Create(user, "Own", "own", "shared", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if member, err := repo.IsMember(user, tenant.ID, 5); err != nil || !member {
+		t.Fatalf("creator membership: %v, %v", member, err)
+	}
+	if _, err := repo.Create(user, "Other", "other", "shared", 6); errs.CodeOf(err) != "tenancy.accounts.unbound" {
+		t.Fatalf("another operator without accounts: %v", err)
+	}
+	if err := repo.AddMember(user, tenant.ID, 6); errs.CodeOf(err) != "tenancy.accounts.unbound" {
+		t.Fatalf("member add without accounts: %v", err)
+	}
+	if _, err := repo.Create(user, "Nobody", "nobody", "shared", 0); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("user without operator: %v", err)
+	}
+	system := kernelscope.WithActor(t.Context(), kernelscope.Actor{Kind: kernelscope.System})
+	seeded, err := repo.Create(system, "Seeded", "seeded", "shared", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, err := repo.pool.Count("SELECT COUNT(*) FROM tenants"); err != nil || count != 2 {
+		t.Fatalf("tenants written: %d, %v", count, err)
+	}
+	if count, err := repo.pool.Count("SELECT COUNT(*) FROM tenant_landlord_access"); err != nil || count != 1 {
+		t.Fatalf("memberships written: %d, %v", count, err)
+	}
+	details, err := repo.TenantDetails(user, tenant.ID)
+	if err != nil || len(details.Operators) != 1 || details.Operators[0].UserID != 5 || details.Operators[0].Name != "" {
+		t.Fatalf("operators by id: %+v, %v", details, err)
+	}
+	if details, err := repo.TenantDetails(system, seeded.ID); err != nil || len(details.Operators) != 0 {
+		t.Fatalf("system tenant operators: %+v, %v", details, err)
 	}
 }

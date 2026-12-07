@@ -2,11 +2,11 @@ package controllers
 
 import (
 	"encoding/json"
-	"net/url"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/tenancy/contracts"
 	tenancy "github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/http/props"
+	"net/url"
 	"strings"
 	"testing"
 	"time"

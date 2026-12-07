@@ -11,7 +11,7 @@ import (
 	"github.com/gorazana/core/module/manifest"
 )
 
-func TestPublishedManifestRequiresIdentityCapabilitiesWithoutProviderModule(t *testing.T) {
+func TestPublishedManifestDeclaresOptionalSecurityCapabilities(t *testing.T) {
 	raw, err := os.ReadFile("module.json")
 	if err != nil {
 		t.Fatal(err)
@@ -30,14 +30,17 @@ func TestPublishedManifestRequiresIdentityCapabilitiesWithoutProviderModule(t *t
 			t.Errorf("provider-owned binding leaked into manifest: %s", requirement.Capability)
 		}
 	}
-	for _, capability := range []string{security.IdentityBinding, security.PermissionsBinding, security.AccountsBinding} {
-		requirement, ok := required[capability]
-		if !ok || requirement.Optional || requirement.Range != "^1" {
-			t.Errorf("manifest does not require identity capability %s at version 1: %+v", capability, requirement)
+	// ADR-23 R59.8.1: accounts and catalogue are optional; identity and
+	// permissions are not required at all (open mode is a valid composition).
+	for _, capability := range []string{security.AccountsBinding, security.CatalogueBinding} {
+		if requirement, ok := required[capability]; !ok || !requirement.Optional || requirement.Range != "^1" {
+			t.Errorf("optional security capability %s is not declared at ^1: %+v", capability, requirement)
 		}
 	}
-	if catalogue, ok := required[security.CatalogueBinding]; !ok || !catalogue.Optional || catalogue.Range != "^1" {
-		t.Error("optional security catalogue is not declared")
+	for _, capability := range []string{security.IdentityBinding, security.PermissionsBinding} {
+		if _, ok := required[capability]; ok {
+			t.Errorf("manifest still requires %s", capability)
+		}
 	}
 	wantTables := []string{"tenants", "tenant_domains", "tenant_landlord_access", "tenant_database_claims", "tenant_tiers", "tenant_profiles", "tenant_databases", "tenant_tier_servers", "tenant_restore_claims"}
 	if !slices.Equal(metadata.Storage.Installation, wantTables) || len(metadata.Storage.Scoped) != 0 {

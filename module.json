@@ -128,20 +128,13 @@
     },
     {
       "capability": "security.accounts",
-      "range": "^1"
+      "range": "^1",
+      "optional": true
     },
     {
       "capability": "security.catalogue",
       "range": "^1",
       "optional": true
-    },
-    {
-      "capability": "security.identity",
-      "range": "^1"
-    },
-    {
-      "capability": "security.permissions",
-      "range": "^1"
     },
     {
       "capability": "tenancy.administration",

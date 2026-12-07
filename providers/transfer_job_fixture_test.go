@@ -33,7 +33,7 @@ func prepareTransferJob(t *testing.T) (*foundation.Application, *module.Registry
 	r.Providers(cfg)
 	fixture := &transferCheckerFixture{}
 	app.Instance(security.PermissionsBinding, fixture)
-	jobs.Jobs.Add(module.For(app, "tenancy"), transferJob(app, fixture))
+	jobs.Jobs.Add(module.For(app, "tenancy"), transferJob(app, fixture.Allows))
 	return app, r
 }
 

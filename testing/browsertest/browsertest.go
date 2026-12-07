@@ -1,0 +1,79 @@
+// Package browsertest is tenancy's browser test support (ADR-23 R59.6 §4,
+// R59.8.2). The generated tests/browser/packages_test.go lists it; tenancy's
+// non-test code never imports it.
+package browsertest
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/goravel/framework/contracts/foundation"
+	"github.com/gorazana/core/http/featuretest"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/tenancy/contracts"
+	"github.com/gorazana/tenancy/providers"
+	"github.com/gorazana/tenancy/usecases"
+)
+
+// Tenant names and slug of the synthetic browser tenant.
+const (
+	TenantName = "Acme"
+	TenantSlug = "acme"
+	OwnerName  = "Synthetic owner"
+)
+
+// Configure returns b unchanged: tenancy needs no browser-only wiring.
+func Configure(b foundation.ApplicationBuilder) foundation.ApplicationBuilder { return b }
+
+// Seed creates the synthetic tenant featuretest.BrowserTenantHost through
+// tenancy's create use case (the one the landlord route calls), as System
+// with no operator (R59.8.2). The owner featuretest.BrowserOwnerEmail is
+// invited through security.accounts exactly as in production (R43); without
+// accounts, or with a provider that cannot invite, the tenant is still
+// created. A tenant already on the host is kept.
+func Seed(t *testing.T, app foundation.Application) {
+	t.Helper()
+	ctx := kernelscope.With(context.Background(), kernelscope.Scope{Tenant: 0, Actor: kernelscope.Actor{Kind: kernelscope.System}})
+	repo, err := resolve[contracts.Repository](app, contracts.RepositoryBinding)
+	if err != nil {
+		t.Fatalf("tenancy browser seed: %v", err)
+	}
+	if existing, err := repo.FindByHost(ctx, featuretest.BrowserTenantHost); err == nil && existing != nil {
+		return
+	}
+	admin, err := resolve[*usecases.Administration](app, providers.AdministrationBinding)
+	if err != nil {
+		t.Fatalf("tenancy browser seed: %v", err)
+	}
+	manage, err := resolve[*usecases.Manage](app, providers.ManageBinding)
+	if err != nil {
+		t.Fatalf("tenancy browser seed: %v", err)
+	}
+	tenant, err := admin.Create(ctx, usecases.TenantInput{Name: TenantName, Slug: TenantSlug, OwnerName: OwnerName, OwnerEmail: featuretest.BrowserOwnerEmail})
+	if tenant == nil {
+		t.Fatalf("tenancy browser seed: create tenant: %v", err)
+	}
+	if err != nil {
+		if !errors.Is(err, usecases.ErrOwnerNotInvited) && !errors.Is(err, usecases.ErrPermissionsNotInstalled) {
+			t.Fatalf("tenancy browser seed: create tenant: %v", err)
+		}
+		t.Logf("tenancy browser seed: %v", err)
+	}
+	if err := manage.AddDomain(ctx, tenant.ID, featuretest.BrowserTenantHost); err != nil {
+		t.Fatalf("tenancy browser seed: add domain: %v", err)
+	}
+}
+
+func resolve[T any](app foundation.Application, key string) (T, error) {
+	var zero T
+	value, err := app.Make(key)
+	if err != nil {
+		return zero, err
+	}
+	typed, ok := value.(T)
+	if !ok {
+		return zero, errors.New("tenancy browser seed: unexpected binding type for " + key)
+	}
+	return typed, nil
+}

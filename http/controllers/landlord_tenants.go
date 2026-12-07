@@ -4,13 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	corecontracts "github.com/gorazana/core/contracts"
 	"os"
 	"slices"
-	corecontracts "github.com/gorazana/core/contracts"
 	"strconv"
 
 	contractshttp "github.com/goravel/framework/contracts/http"
-	"net/url"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/requestcontext"
 	"github.com/gorazana/tenancy/contracts"
@@ -18,6 +17,7 @@ import (
 	"github.com/gorazana/tenancy/http/props"
 	"github.com/gorazana/tenancy/http/requests"
 	"github.com/gorazana/tenancy/usecases"
+	"net/url"
 	"strings"
 	"time"
 )

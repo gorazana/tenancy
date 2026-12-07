@@ -52,7 +52,7 @@ func (*TenancyProvider) SensitiveContextKeys() []any { return middleware.LogCont
 func (*TenancyProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
 		Bindings:     []string{AdministrationBinding, LandlordControllerBinding, SelfProfileControllerBinding, corecontracts.TenantDatabaseProviderBinding, ManagerBinding, contracts.RepositoryBinding, contracts.StorageBinding, contracts.LocksBinding, ManageBinding, TransferBinding, ResolveBinding, DatabasesBinding, PermissionsBinding, ControllerBinding, corecontracts.WorkspaceTenantsBinding, corecontracts.TenantDirectoryBinding, corecontracts.TenantIdentitiesBinding},
-		Dependencies: []string{binding.Config, binding.Orm, binding.Schema, binding.Auth, binding.Session, binding.Gate, binding.Log, binding.View, binding.Route, corecontracts.WorkspaceRegistryBinding, security.IdentityBinding, security.PermissionsBinding, security.AccountsBinding},
+		Dependencies: []string{binding.Config, binding.Orm, binding.Schema, binding.Auth, binding.Session, binding.Gate, binding.Log, binding.View, binding.Route, corecontracts.WorkspaceRegistryBinding},
 	}
 }
 func (*TenancyProvider) Configure(cfg contractsconfig.Config) error {
@@ -177,11 +177,7 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 		if err != nil {
 			return nil, err
 		}
-		accounts, err := makeService[security.Accounts](app, security.AccountsBinding)
-		if err != nil {
-			return nil, err
-		}
-		return repositories.NewTenants(coredatabase.SafeOrm(app.MakeOrm()), manager.SharedConnection(), accounts)
+		return repositories.NewTenantsResolving(coredatabase.SafeOrm(app.MakeOrm()), manager.SharedConnection(), func() security.Accounts { return boundAccounts(app) })
 	})
 	app.Singleton(ManageBinding, func(app foundation.Application) (any, error) {
 		repo, storage, locks, err := dependencies(app)
@@ -297,19 +293,27 @@ func ownerInvitation(app foundation.Application) (*usecases.OwnerInvitation, err
 	if err != nil {
 		return nil, err
 	}
-	var accounts security.Accounts
-	if slices.Contains(app.Bindings(), any(security.AccountsBinding)) {
-		if accounts, err = makeService[security.Accounts](app, security.AccountsBinding); err != nil {
-			return nil, err
-		}
-	}
 	permissions, err := makeService[*usecases.Permissions](app, PermissionsBinding)
 	if err != nil {
 		return nil, err
 	}
-	owners := usecases.NewOwnerInvitation(repo, manager, locks, accounts)
+	owners := usecases.NewOwnerInvitationResolving(repo, manager, locks, func() security.Accounts { return boundAccounts(app) })
 	owners.SetPermissions(permissions)
 	return owners, nil
+}
+
+// boundAccounts resolves security.accounts at call time, only when it is
+// bound (ADR-23 R59.8.1); nil otherwise, also when the binding cannot be
+// made.
+func boundAccounts(app foundation.Application) security.Accounts {
+	if !slices.Contains(app.Bindings(), any(security.AccountsBinding)) {
+		return nil
+	}
+	accounts, err := makeService[security.Accounts](app, security.AccountsBinding)
+	if err != nil {
+		return nil
+	}
+	return accounts
 }
 
 func dependencies(app foundation.Application) (contracts.Repository, *storage.Manager, *storage.Locks, error) {

@@ -34,14 +34,20 @@ func (*Create) Extend() command.Extend {
 		&command.StringFlag{Name: "name", Usage: "Tenant name"},
 		&command.StringFlag{Name: "slug", Usage: "Tenant slug"},
 		&command.StringFlag{Name: "domain", Usage: "First (primary) domain, e.g. acme.localhost"},
-		&command.StringFlag{Name: "owner-email", Usage: "E-mail of the landlord account that owns the tenant"},
+		&command.StringFlag{Name: "owner-email", Usage: "Optional e-mail of the landlord account that owns the tenant (needs security.accounts)"},
 	}}
 }
 
 func (*Create) Handle(ctx console.Context) error {
 	name, slug, host, owner := ctx.Option("name"), ctx.Option("slug"), ctx.Option("domain"), ctx.Option("owner-email")
-	if name == "" || slug == "" || host == "" || owner == "" {
-		return errors.New("--name, --slug, --domain and --owner-email are required")
+	if name == "" || slug == "" || host == "" {
+		return errors.New("--name, --slug and --domain are required")
+	}
+	// Commands create as System (ADR-23 R59.7.4, R59.8.2): without
+	// --owner-email the tenant has no operator; with it, security.accounts
+	// must be bound (R59.8.1).
+	if owner != "" && !accountsBound() {
+		return unboundAccounts()
 	}
 	host, err := domain.NormalizeHost(host)
 	if err != nil {
@@ -83,7 +89,7 @@ func (*Create) Handle(ctx console.Context) error {
 		return err
 	}
 	// Create installs every registered tenant permission catalogue.
-	tenant, err := admin.Create(ctx, usecases.TenantInput{Name: name, Slug: slug, OwnerID: ownerID})
+	tenant, err := admin.Create(domain.WithCommand(ctx), usecases.TenantInput{Name: name, Slug: slug, OwnerID: ownerID})
 	if errors.Is(err, usecases.ErrPermissionsNotInstalled) && tenant != nil {
 		ctx.Warning("Tenant " + strconv.FormatUint(uint64(tenant.ID), 10) + ": " + err.Error())
 	} else if err != nil {
@@ -101,7 +107,7 @@ func (*Create) Handle(ctx console.Context) error {
 // permissions or owner were installed, but never adopts an unrelated tenant.
 func createSingle(ctx console.Context, repo contracts.Repository, permissions *usecases.Permissions, name, slug, host, owner string) error {
 	cfg := facades.Config()
-	if name != cfg.GetString("tenancy.default_name") || host != cfg.GetString("tenancy.default_host") || !strings.EqualFold(owner, cfg.GetString("tenancy.default_owner_email")) {
+	if name != cfg.GetString("tenancy.default_name") || host != cfg.GetString("tenancy.default_host") || (owner != "" && !strings.EqualFold(owner, cfg.GetString("tenancy.default_owner_email"))) {
 		return errors.New("requested organisation differs from installation configuration")
 	}
 	hosts, _ := cfg.Get("tenancy.landlord_domains").([]string)
@@ -118,7 +124,7 @@ func createSingle(ctx console.Context, repo contracts.Repository, permissions *u
 	if err != nil {
 		return err
 	}
-	owned, release, err := locks.Acquire(ctx, "tenancy:single-provision", true)
+	owned, release, err := locks.Acquire(domain.WithCommand(ctx), "tenancy:single-provision", true)
 	if err != nil {
 		return err
 	}
@@ -142,9 +148,11 @@ func createSingle(ctx console.Context, repo contracts.Repository, permissions *u
 	}
 	if len(tenants) == 1 {
 		tenant = &tenants[0]
-		member, err := repo.IsMember(owned, tenant.ID, ownerID)
-		if err != nil {
-			return err
+		member := ownerID == 0
+		if ownerID != 0 {
+			if member, err = repo.IsMember(owned, tenant.ID, ownerID); err != nil {
+				return err
+			}
 		}
 		if tenant.Slug != normalized || tenant.Name != name || tenant.PlatformSite() || !member {
 			return errors.New("existing organisation does not match installation")
@@ -173,7 +181,9 @@ func createSingle(ctx console.Context, repo contracts.Repository, permissions *u
 	if err = permissions.Execute(owned, tenant.ID); err != nil {
 		return err
 	}
-	if err = inviteSingleOwner(ctx, owned, repo, locks, permissions, tenant.ID, cfg.GetString("tenancy.install_owner_name"), owner); err != nil {
+	if owner == "" {
+		ctx.Warning("No owner invitation was sent: no --owner-email was given. Invite the owner from the organisation's People tab.")
+	} else if err = inviteSingleOwner(ctx, owned, repo, locks, permissions, tenant.ID, cfg.GetString("tenancy.install_owner_name"), owner); err != nil {
 		return err
 	}
 	if err = config.PersistDefault(tenant.ID); err != nil {
@@ -185,7 +195,11 @@ func createSingle(ctx console.Context, repo contracts.Repository, permissions *u
 
 // operatorByEmail finds the active installation account with this email
 // through security.accounts in installation scope (ADR-23 R43).
+// An empty email is no operator (System creation, ADR-23 R59.8.2).
 func operatorByEmail(ctx context.Context, email string) (uint, error) {
+	if email == "" {
+		return 0, nil
+	}
 	accounts, err := facades.Resolve[security.Accounts](security.AccountsBinding)
 	if err != nil {
 		return 0, err
@@ -225,4 +239,15 @@ func inviteSingleOwner(ctx console.Context, owned context.Context, repo contract
 		return nil
 	}
 	return err
+}
+
+// accountsBound reports whether security.accounts is bound, resolved now
+// (ADR-23 R59.8.1).
+func accountsBound() bool {
+	_, err := facades.Resolve[security.Accounts](security.AccountsBinding)
+	return err == nil
+}
+
+func unboundAccounts() error {
+	return errs.New(errs.Unsupported, "tenancy.accounts.unbound", "--owner-email needs an identity provider (security.accounts is not bound); omit it to create the tenant without an operator")
 }

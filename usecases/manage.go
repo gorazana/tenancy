@@ -64,8 +64,11 @@ func (a *Manage) Create(ctx context.Context, name, slug string, ownerID uint) (*
 	}
 	name = coredomain.CleanName(name)
 	slug, err := domain.NormalizeSlug(slug)
-	if err != nil || name == "" || len(name) > 200 || ownerID == 0 {
+	if err != nil || name == "" || len(name) > 200 {
 		return nil, domain.ErrInvalid
+	}
+	if err = creator(ctx, ownerID); err != nil {
+		return nil, err
 	}
 	connection := a.storage.SharedConnection()
 	if err = a.storage.Migrate(ctx, connection); err != nil {

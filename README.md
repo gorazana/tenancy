@@ -95,7 +95,7 @@ go run . artisan tenant:migrate --all
 npm run dev
 ```
 
-`--owner-email` must name an active landlord account; on a fresh install that
+`--owner-email` (optional) must name an active landlord account; on a fresh install that
 is the `AUTH_SEED_EMAIL` account. The seeded administrator receives explicit
 `tenancy.*` grants. With the default `.env.example` values (`APP_URL=http://localhost`,
 `APP_PORT=3000`), then:
@@ -124,15 +124,16 @@ is the `AUTH_SEED_EMAIL` account. The seeded administrator receives explicit
 ### Identity provider contract
 
 Tenancy declares capability requirements, without requiring a module named
-`access` or a Go dependency on Defender. The application must install a
-provider for these Core security ports (`github.com/gorazana/core/contracts/security`,
+`access` or a Go dependency on Defender. Both are optional (ADR-23 R59.8.1):
+without a security provider the application runs in open mode, where core's
+`authz` answers every ability. Tenancy never resolves `Identity` or
+`Permissions`: it reads the actor from `scope.From(ctx).Actor` and asks core's
+`authz`. It uses these Core security ports (`github.com/gorazana/core/contracts/security`,
 ADR-23 R39):
 
 | Binding | Port | Use |
 | --- | --- | --- |
-| `security.identity` | `Identity` | Core's `core.identity` stage puts the signed-in actor in `scope.From(ctx).Actor` |
-| `security.permissions` | `Permissions` | Gate abilities (core `authz`), the transfer job's and read source's explicit checks |
-| `security.accounts` | `Accounts` | Operator lookups (`Find`, `ByEmail` in installation scope) and owner invitations (`Invite` with `Owner: true` in the tenant's scope) |
+| `security.accounts` | Optional `Accounts` | Operator lookups (`Find`, `ByEmail` in installation scope) and owner invitations (`Invite` with `Owner: true` in the tenant's scope) |
 | `security.catalogue` | Optional `Catalogue` | A new tenant's permission catalogue, synced by core's `authz.SyncCatalogues` in its scope |
 
 Requests read the actor from `scope.From(ctx).Actor`; an installation request
@@ -1140,7 +1141,7 @@ storage.
 
 | Signature | Effect |
 | --- | --- |
-| `tenant:create --name --slug --domain --owner-email` | Create a tenant on shared storage with its first (primary) domain |
+| `tenant:create --name --slug --domain [--owner-email]` | Create a tenant on shared storage with its first (primary) domain |
 | `tenant:migrate --tenant ID \| --all \| --landlord` | Migrate one tenant, shared storage and every tenant, or the landlord only (choose exactly one) |
 | `tenant:permissions --tenant ID \| --all` | Sync every installed module's permissions into one or every tenant's catalogue |
 | `tenant:transfer --tenant ID --connection NAME` | Move or resume a tenant's storage (`new`, `new:<server>` or a connection name) |
@@ -1162,9 +1163,12 @@ go run . artisan tenant:databases --prune
 ```
 
 `tenant:create` runs the same `Administration.Create` and `Manage.AddDomain`
-use cases as `/admin/tenants`, on shared storage, owned by the active
-installation account with that email (`security.Accounts.ByEmail` in
-installation scope, supplied by the installed provider). `starter:init` uses it
+use cases as `/admin/tenants`, on shared storage, as System (ADR-23 R59.8.2).
+With `--owner-email`, the active installation account with that email
+(`security.Accounts.ByEmail` in installation scope) becomes its operator; the
+option needs a bound `security.accounts` and otherwise exits non-zero with
+`tenancy.accounts.unbound`, creating nothing. Without it, the tenant has no
+operator member. `starter:init` uses it
 for the optional first tenant. If the domain already belongs to a tenant, it
 reports that tenant, syncs its permission catalogue and changes nothing else,
 so it is safe to re-run. In single-organisation mode it also invites the
@@ -1481,9 +1485,9 @@ List pagination uses the shared workspace page-size choices (10, 25, 50, 100) an
 Step 14 of the migration plan (security ports, ADR-23 R39–R44, R59), with Core
 `v0.9.0`.
 
-- **Breaking:** `module.json` requires `security.identity`,
-  `security.permissions` and `security.accounts` (`^1`) and optionally
-  `security.catalogue`, instead of `security.current_identity`,
+- **Breaking:** `module.json` optionally requires `security.accounts` and
+  `security.catalogue` (`^1`) and does not require `security.identity` or
+  `security.permissions` (ADR-23 R59.8.1), instead of `security.current_identity`,
   `security.landlord_accounts`, `security.tenant_accounts`,
   `security.permission_checker` and `security.tenant_permissions`.
 - **Breaking:** the tenant owner is invited with
@@ -1508,11 +1512,24 @@ Step 14 of the migration plan (security ports, ADR-23 R39–R44, R59), with Core
   (`middleware.SignedIn`, `middleware.SignedInOperator`) instead of
   `corehttp.UserID` and `LandlordUserID`. Gate abilities come from core's
   `authz.Register`; Tenancy no longer registers them.
-- **Breaking:** `repositories.NewTenants` takes `security.Accounts`; operators
-  are looked up with `Accounts.Find` in installation scope and are members only
-  while `Active`.
-- The read source and the transfer job check `security.Permissions` for the
-  actor in scope.
+- **Breaking:** `repositories.NewTenants` takes `security.Accounts` (nil when
+  unbound; `NewTenantsResolving` resolves it at call time); operators are
+  looked up with `Accounts.Find` in installation scope and are members only
+  while `Active`. Without `security.accounts` a tenant is still created and no
+  owner invitation is sent; the creating `User` actor becomes its operator,
+  naming another operator is `errs.Unsupported` `tenancy.accounts.unbound`, and
+  operators are listed by id only. No provider depends on a `security.*`
+  binding.
+- The System actor (and `tenant:create`) may create a tenant with `OwnerID 0`
+  and no operator membership; `Support`, `Service` and anonymous actors never
+  create one (R59.8.2). `tenant:create --owner-email` is optional.
+- **Breaking:** the read source authorises the actor already in scope
+  (`readsource.InScope`, then core `authz.Allows` on the unchanged context);
+  `CurrentProfile.Permissions` is removed (R59.8.4). The transfer job re-checks
+  its actor with core `authz.Allows`.
+- New `testing/browsertest` (`Configure`, `Seed`): seeds the browser tenant
+  `acme.example.test` as System and invites `owner@example.test` through
+  `security.accounts` when bound (R59.6, R59.8.2).
 - **Breaking:** the `tenancy.install_owner_password` setting
   (`AUTH_SEED_PASSWORD`) is removed: `tenant:create` in single-organisation
   mode invites the owner instead of setting a password.

@@ -129,7 +129,7 @@ func TestOptionalProvidersFinalizeWithoutIntegrationBindings(t *testing.T) {
 							t.Fatal("selected source provider did not register exactly once")
 						}
 						profile, ok := reads.sources[0].(*readsources.CurrentProfile)
-						if !ok || profile.Admin != admin || profile.Permissions != checker || profile.Schema().SourceID != readsources.SourceID {
+						if !ok || profile.Admin != admin || profile.Allows != nil || profile.Schema().SourceID != readsources.SourceID {
 							t.Fatal("source payload or owning application changed")
 						}
 					} else if len(documents.packs) != 1 || !reflect.DeepEqual(documents.packs[0], readsources.DocumentPack()) {

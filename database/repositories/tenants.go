@@ -11,6 +11,7 @@ import (
 	"github.com/goravel/framework/database/db"
 
 	"github.com/gorazana/core/contracts/security"
+	"github.com/gorazana/core/kernel/errs"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/database/entities"
@@ -24,7 +25,7 @@ import (
 type Tenants struct {
 	query    func(context.Context) orm.Query
 	shared   string
-	accounts security.Accounts
+	accounts func() security.Accounts
 }
 
 var (
@@ -35,13 +36,17 @@ var (
 // NewTenants uses the landlord (default) ORM connection. No request ever
 // changes Goravel's process-wide default connection, including requests on
 // isolated tenant DBs. Operators are installation accounts of
-// security.accounts.
+// security.accounts; nil accounts means the capability is not bound.
 func NewTenants(database orm.Orm, sharedConnection string, accounts security.Accounts) (*Tenants, error) {
-	if database == nil || sharedConnection == "" {
+	return NewTenantsResolving(database, sharedConnection, func() security.Accounts { return accounts })
+}
+
+// NewTenantsResolving is NewTenants with security.accounts resolved at call
+// time (ADR-23 R59.8.1): accounts returns nil while the capability is not
+// bound, and the repository then knows only the actor in scope.
+func NewTenantsResolving(database orm.Orm, sharedConnection string, accounts func() security.Accounts) (*Tenants, error) {
+	if database == nil || sharedConnection == "" || accounts == nil {
 		return nil, domain.ErrInvalid
-	}
-	if accounts == nil {
-		return nil, errors.New("tenancy requires the security.accounts capability")
 	}
 	config := database.Config()
 	if config.Driver != "SQLite" && config.Driver != "PostgreSQL" {
@@ -50,13 +55,30 @@ func NewTenants(database orm.Orm, sharedConnection string, accounts security.Acc
 	return &Tenants{query: func(ctx context.Context) orm.Query { return database.WithContext(ctx).Query() }, shared: sharedConnection, accounts: accounts}, nil
 }
 
+// ErrAccountsUnbound is returned when an operation names an installation
+// account other than the actor in scope while security.accounts is not bound
+// (ADR-23 R59.8.1). Nothing is written.
+func ErrAccountsUnbound() error {
+	return errs.New(errs.Unsupported, "tenancy.accounts.unbound", "tenancy.accounts.unbound")
+}
+
 // account reads only the provider's credential-free installation account. A
 // provider failure or a malformed answer never grants membership access.
+// Without security.accounts only the User actor in scope is known: it is the
+// authenticated actor, so it is its own active account; any other id is
+// ErrAccountsUnbound.
 func (r *Tenants) account(ctx context.Context, id uint) (security.Account, bool, error) {
 	if id == 0 {
 		return security.Account{}, false, nil
 	}
-	accounts, err := r.operators(ctx, []uint{id})
+	if r.accounts() == nil {
+		actor := kernelscope.From(ctx).Actor
+		if self, ok := actor.Account(); ok && actor.Kind == kernelscope.User && uint64(self) == uint64(id) {
+			return security.Account{ID: self, Active: true}, true, nil
+		}
+		return security.Account{}, false, ErrAccountsUnbound()
+	}
+	accounts, _, err := r.operators(ctx, []uint{id})
 	if err != nil {
 		return security.Account{}, false, err
 	}
@@ -66,26 +88,28 @@ func (r *Tenants) account(ctx context.Context, id uint) (security.Account, bool,
 
 // operators finds installation accounts by id in installation scope, whatever
 // tenant ctx is in (operators are never tenant accounts). Unknown ids and
-// answers under another id are omitted.
-func (r *Tenants) operators(ctx context.Context, ids []uint) (map[uint]security.Account, error) {
-	if r.accounts == nil {
-		return nil, errors.New("tenancy requires the security.accounts capability")
+// answers under another id are omitted. bound is false, with no lookup, when
+// security.accounts is not bound.
+func (r *Tenants) operators(ctx context.Context, ids []uint) (map[uint]security.Account, bool, error) {
+	accounts := r.accounts()
+	if accounts == nil {
+		return map[uint]security.Account{}, false, nil
 	}
 	wanted := make([]kernelscope.ActorID, 0, len(ids))
 	for _, id := range ids {
 		wanted = append(wanted, kernelscope.ActorID(id))
 	}
-	found, err := r.accounts.Find(kernelscope.WithTenant(ctx, 0), wanted...)
+	found, err := accounts.Find(kernelscope.WithTenant(ctx, 0), wanted...)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
-	accounts := make(map[uint]security.Account, len(found))
+	result := make(map[uint]security.Account, len(found))
 	for _, id := range ids {
 		if account, ok := found[kernelscope.ActorID(id)]; ok && account.ID == kernelscope.ActorID(id) {
-			accounts[id] = account
+			result[id] = account
 		}
 	}
-	return accounts, nil
+	return result, true, nil
 }
 
 // transaction runs fn in one landlord transaction.
@@ -125,7 +149,8 @@ func (r *Tenants) CreateTenant(ctx context.Context, in contracts.TenantInput, co
 	}
 	name = strings.TrimSpace(name)
 	normalized, err := domain.NormalizeSlug(slug)
-	if err != nil || name == "" || len(name) > 200 || ownerID == 0 {
+	// Only System work creates a tenant without an operator (ADR-23 R59.8.2).
+	if err != nil || name == "" || len(name) > 200 || (ownerID == 0 && !domain.SystemWork(ctx)) {
 		return nil, domain.ErrInvalid
 	}
 	if connection == "" {
@@ -136,10 +161,12 @@ func (r *Tenants) CreateTenant(ctx context.Context, in contracts.TenantInput, co
 	if len(connection) > 100 || connection != r.shared {
 		return nil, domain.ErrInvalid
 	}
-	if _, exists, err := r.account(ctx, ownerID); err != nil {
-		return nil, err
-	} else if !exists {
-		return nil, domain.ErrNotFound
+	if ownerID != 0 {
+		if _, exists, err := r.account(ctx, ownerID); err != nil {
+			return nil, err
+		} else if !exists {
+			return nil, domain.ErrNotFound
+		}
 	}
 	var tenant *domain.Tenant
 	err = r.transaction(ctx, func(tx orm.Query) error {
@@ -158,8 +185,10 @@ func (r *Tenants) CreateTenant(ctx context.Context, in contracts.TenantInput, co
 		if err := tx.Create(record); err != nil {
 			return conflict(err)
 		}
-		if err := tx.Create(&entities.Membership{TenantID: record.ID, UserID: ownerID}); err != nil {
-			return conflict(err)
+		if ownerID != 0 {
+			if err := tx.Create(&entities.Membership{TenantID: record.ID, UserID: ownerID}); err != nil {
+				return conflict(err)
+			}
 		}
 		record.TierActive = tierActive
 		tenant = mappers.TenantToDomain(record)

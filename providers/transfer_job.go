@@ -7,14 +7,18 @@ import (
 
 	"github.com/goravel/framework/contracts/foundation"
 
-	"github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/jobs"
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/core/kernel/subject"
 	"github.com/gorazana/tenancy/usecases"
 )
 
-func transferJob(app foundation.Application, checker security.Permissions) jobs.Definition {
+// allowsFunc answers a permission for the actor and tenant in ctx's scope
+// (core authz.Allows in production).
+type allowsFunc func(ctx context.Context, permission string, refs ...subject.Ref) (bool, error)
+
+func transferJob(app foundation.Application, checker allowsFunc) jobs.Definition {
 	return jobs.Definition{
 		Name: usecases.TransferJob, Timeout: 6 * time.Hour, MaxAttempts: 3,
 		Backoff: time.Minute, Unique: true,
@@ -27,16 +31,16 @@ func transferJob(app foundation.Application, checker security.Permissions) jobs.
 	}
 }
 
-// Jobs carry the actor restored by the runner in scope; security.permissions
-// answers for that actor and the tenant in scope. It is never authenticated
+// Jobs carry the actor restored by the runner in scope; core authz answers
+// for that actor and the tenant in scope. It is never authenticated
 // as an HTTP request.
-func requireTransferPermission(checker security.Permissions, ctx context.Context) error {
+func requireTransferPermission(checker allowsFunc, ctx context.Context) error {
 	actor := scope.From(ctx).Actor
 	if actor.Kind != scope.System {
 		if actor.ID == 0 {
 			return errs.New(errs.Forbidden, "tenancy.transfer.permission_revoked", "")
 		}
-		allowed, err := checker.Allows(ctx, "tenancy.databases.transfer")
+		allowed, err := checker(ctx, "tenancy.databases.transfer")
 		if err != nil {
 			return err
 		}

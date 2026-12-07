@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	corecontracts "github.com/gorazana/core/contracts"
 	coredomain "github.com/gorazana/core/domain"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/support/media"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
@@ -252,8 +253,8 @@ func (a *Administration) Create(ctx context.Context, in TenantInput) (*domain.Te
 	if err != nil {
 		return nil, err
 	}
-	if in.OwnerID == 0 {
-		return nil, domain.ErrInvalid
+	if err = creator(ctx, in.OwnerID); err != nil {
+		return nil, err
 	}
 	connection := a.manage.storage.SharedConnection()
 	if err = a.manage.storage.Migrate(ctx, connection); err != nil {
@@ -273,6 +274,24 @@ func (a *Administration) Create(ctx context.Context, in TenantInput) (*domain.Te
 	}
 	installed := a.manage.installPermissions(ctx, tenant)
 	return tenant, errors.Join(installed, a.inviteOwner(ctx, tenant, in))
+}
+
+// creator decides who may create a tenant (ADR-23 R59.8.2). System work may
+// create one with OwnerID 0 (no operator membership); a User actor must name
+// an operator (itself, actor.Account(), or another one checked by the
+// repository); every other actor is refused, as authz already refuses it.
+func creator(ctx context.Context, ownerID uint) error {
+	if domain.SystemWork(ctx) {
+		return nil
+	}
+	actor := kernelscope.From(ctx).Actor
+	if _, ok := actor.Account(); !ok || actor.Kind != kernelscope.User {
+		return domain.ErrForbidden
+	}
+	if ownerID == 0 {
+		return domain.ErrInvalid
+	}
+	return nil
 }
 
 // inviteOwner invites the owner named at creation in the new tenant's scope

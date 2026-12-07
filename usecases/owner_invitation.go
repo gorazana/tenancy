@@ -21,13 +21,23 @@ type OwnerInvitation struct {
 	tenants     contracts.Repository
 	storage     contracts.Storage
 	locks       contracts.Locks
-	accounts    security.Accounts
+	accounts    func() security.Accounts
 	permissions *Permissions
 }
 
 // NewOwnerInvitation takes the bound security.accounts; nil means the
 // provider cannot invite (every Invite is errs.Unsupported).
 func NewOwnerInvitation(tenants contracts.Repository, storage contracts.Storage, locks contracts.Locks, accounts security.Accounts) *OwnerInvitation {
+	return NewOwnerInvitationResolving(tenants, storage, locks, func() security.Accounts { return accounts })
+}
+
+// NewOwnerInvitationResolving is NewOwnerInvitation with security.accounts
+// resolved at call time (ADR-23 R59.8.1): accounts returns nil while the
+// capability is not bound.
+func NewOwnerInvitationResolving(tenants contracts.Repository, storage contracts.Storage, locks contracts.Locks, accounts func() security.Accounts) *OwnerInvitation {
+	if accounts == nil {
+		accounts = func() security.Accounts { return nil }
+	}
 	return &OwnerInvitation{tenants: tenants, storage: storage, locks: locks, accounts: accounts}
 }
 
@@ -36,7 +46,9 @@ func (a *OwnerInvitation) SetPermissions(permissions *Permissions) { a.permissio
 
 // Available reports whether an identity provider that may invite is bound.
 // Whether it invites in a realm is known only from Invite (errs.Unsupported).
-func (a *OwnerInvitation) Available() bool { return a != nil && a.accounts != nil }
+func (a *OwnerInvitation) Available() bool {
+	return a != nil && a.accounts != nil && a.accounts() != nil
+}
 
 // ErrOwnerNotInvited reports a tenant created without its owner invitation:
 // the tenant stays, and the joined error says why (errs.Unsupported,
@@ -49,7 +61,11 @@ var ErrOwnerNotInvited = errors.New("the tenant was created but no owner invitat
 // already in the tenant is errs.Conflict and the existing account is not
 // changed.
 func (a *OwnerInvitation) Invite(ctx context.Context, id uint, name, email string) (kernelscope.ActorID, error) {
-	if !a.Available() {
+	var accounts security.Accounts
+	if a.accounts != nil {
+		accounts = a.accounts()
+	}
+	if accounts == nil {
 		return 0, errs.New(errs.Unsupported, "tenancy.owner.invitations_unsupported", "tenancy.owner_invitation_unavailable")
 	}
 	ctx, release, err := a.locks.Acquire(ctx, lockKey(id), true)
@@ -73,7 +89,7 @@ func (a *OwnerInvitation) Invite(ctx context.Context, id uint, name, email strin
 	if err := a.storage.Migrate(ctx, tenant.Connection); err != nil {
 		return 0, err
 	}
-	owner, err := a.accounts.Invite(tenantScope(ctx, tenant), security.Invitation{Name: name, Email: email, Owner: true})
+	owner, err := accounts.Invite(tenantScope(ctx, tenant), security.Invitation{Name: name, Email: email, Owner: true})
 	if err != nil {
 		return owner, err
 	}

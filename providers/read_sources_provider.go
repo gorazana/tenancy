@@ -4,7 +4,6 @@ import (
 	"github.com/goravel/framework/contracts/binding"
 	"github.com/goravel/framework/contracts/foundation"
 	corecontracts "github.com/gorazana/core/contracts"
-	"github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/tenancy/readsources"
@@ -21,7 +20,7 @@ func (*TenancyReadSourcesProvider) Integrates() []string {
 }
 
 func (*TenancyReadSourcesProvider) Relationship() binding.Relationship {
-	return binding.Relationship{Dependencies: []string{corecontracts.ReadSourceRegistryBinding, AdministrationBinding, security.PermissionsBinding}}
+	return binding.Relationship{Dependencies: []string{corecontracts.ReadSourceRegistryBinding, AdministrationBinding}}
 }
 func (*TenancyReadSourcesProvider) Register(foundation.Application) {}
 func (*TenancyReadSourcesProvider) Boot(app foundation.Application) {
@@ -34,11 +33,7 @@ func (*TenancyReadSourcesProvider) Boot(app foundation.Application) {
 		if err != nil {
 			return err
 		}
-		checker, err := makeService[security.Permissions](app, security.PermissionsBinding)
-		if err != nil {
-			return err
-		}
-		return registry.RegisterSource(&readsources.CurrentProfile{Admin: admin, Permissions: checker})
+		return registry.RegisterSource(&readsources.CurrentProfile{Admin: admin})
 	})
 }
 

@@ -7,24 +7,24 @@ import (
 	"testing"
 
 	foundationmock "github.com/goravel/framework/mocks/foundation"
-	"github.com/gorazana/core/contracts/security"
 )
 
+// ADR-23 R59.8.1: no security.* dependency; security.accounts is resolved at
+// call time only when bound.
 func TestIdentityRequirementsAreProviderNeutral(t *testing.T) {
 	relationship := (&TenancyProvider{}).Relationship()
 	for _, name := range relationship.Dependencies {
-		if strings.HasPrefix(name, "access.") {
-			t.Fatalf("provider depends on a concrete authentication module: %s", name)
+		if strings.HasPrefix(name, "access.") || strings.HasPrefix(name, "security.") {
+			t.Errorf("provider depends on %s", name)
 		}
 	}
-	for _, required := range []string{security.IdentityBinding, security.PermissionsBinding, security.AccountsBinding} {
-		found := false
-		for _, dependency := range relationship.Dependencies {
-			found = found || dependency == required
-		}
-		if !found {
-			t.Errorf("missing identity requirement %s", required)
-		}
+}
+
+func TestBoundAccountsIsNilWhileUnbound(t *testing.T) {
+	app := foundationmock.NewApplication(t)
+	app.EXPECT().Bindings().Return([]any{"tenancy.manage"}).Once()
+	if accounts := boundAccounts(app); accounts != nil {
+		t.Fatalf("unbound accounts resolved: %T", accounts)
 	}
 }
 

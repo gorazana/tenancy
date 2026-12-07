@@ -3,6 +3,7 @@ package usecases
 import (
 	"context"
 	"errors"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"testing"
 
 	corecontracts "github.com/gorazana/core/contracts"
@@ -95,7 +96,7 @@ func TestManageCreateKeepsCreatedTenantWhenAuditAppendFails(t *testing.T) {
 	writer := &appendFailureWriter{err: errors.New("synthetic append failure")}
 	reports := 0
 	manage.Recorder = Recorder{Writer: writer, ReportFailure: func(context.Context) { reports++ }}
-	got, err := manage.Create(context.Background(), "Synthetic tenant", "synthetic-tenant", 1)
+	got, err := manage.Create(kernelscope.WithActor(context.Background(), kernelscope.Actor{Kind: kernelscope.User, ID: 1}), "Synthetic tenant", "synthetic-tenant", 1)
 	if err != nil || got != created || writer.calls != 1 || reports != 1 {
 		t.Fatalf("creation result=%v, error=%v, append calls=%d, reports=%d", got, err, writer.calls, reports)
 	}

@@ -127,7 +127,7 @@ func repositoryFixture(t *testing.T) fixture {
 		41: {ID: 41, Name: "First operator", Email: "first@example.test", Active: true},
 		42: {ID: 42, Name: "Second operator", Email: "second@example.test", Active: true},
 	}}
-	repo := &Tenants{shared: "shared", accounts: directory, query: func(ctx context.Context) orm.Query {
+	repo := &Tenants{shared: "shared", accounts: func() security.Accounts { return directory }, query: func(ctx context.Context) orm.Query {
 		return goravelgorm.NewQuery(ctx, nil, contractsdatabase.Config{Driver: "sqlite"}, db.WithContext(ctx), testGrammar{sqlite.NewGrammar(nil, "")}, nil, nil, nil, nil)
 	}}
 	return fixture{Tenants: repo, pool: fixtureSQL{db: db}, directory: directory}

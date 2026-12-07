@@ -4,11 +4,11 @@ import (
 	"strings"
 
 	contractshttp "github.com/goravel/framework/contracts/http"
-	"net/url"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/http/props"
 	"github.com/gorazana/tenancy/http/requests"
+	"net/url"
 )
 
 const tierPath = "/admin/tiers"
