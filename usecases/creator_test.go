@@ -11,8 +11,10 @@ import (
 
 // ADR-23 R59.8.2: who may create a tenant, and when OwnerID may be 0.
 func TestCreatorRules(t *testing.T) {
+	// Core puts System in a command's scope (ADR-23 R59.10); only a test
+	// builds it, with scope.With.
 	as := func(actor kernelscope.Actor) context.Context {
-		return kernelscope.WithActor(context.Background(), actor)
+		return kernelscope.With(context.Background(), kernelscope.Scope{Actor: actor})
 	}
 	for _, tc := range []struct {
 		name  string
@@ -21,7 +23,6 @@ func TestCreatorRules(t *testing.T) {
 		want  error
 	}{
 		{"system without operator", as(kernelscope.Actor{Kind: kernelscope.System}), 0, nil},
-		{"command without operator", domain.WithCommand(context.Background()), 0, nil},
 		{"system naming an operator", as(kernelscope.Actor{Kind: kernelscope.System}), 5, nil},
 		{"user without operator", as(kernelscope.Actor{Kind: kernelscope.User, ID: 5}), 0, domain.ErrInvalid},
 		{"user as owner", as(kernelscope.Actor{Kind: kernelscope.User, ID: 5}), 5, nil},

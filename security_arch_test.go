@@ -91,8 +91,9 @@ func TestArchNoIdentityOrPermissionsBinding(t *testing.T) {
 	}
 }
 
-// ADR-23 R59.8.2 point 5: only test support (testing/) puts the System actor
-// in scope.
+// ADR-23 R59.8.2 point 5 and R59.10: only test support (testing/) puts the
+// System actor in scope; core sets it for commands. This mirrors core's P-11,
+// which tenancy's testbench gates do not run (no archtest.Package here).
 func TestArchOnlyTestSupportConstructsSystem(t *testing.T) {
 	construct := regexp.MustCompile(`Kind:\s*\w*\.?System\b|WithActor\([^)]*System`)
 	for path, source := range sourceFiles(t) {

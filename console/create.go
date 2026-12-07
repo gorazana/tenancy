@@ -89,7 +89,7 @@ func (*Create) Handle(ctx console.Context) error {
 		return err
 	}
 	// Create installs every registered tenant permission catalogue.
-	tenant, err := admin.Create(domain.WithCommand(ctx), usecases.TenantInput{Name: name, Slug: slug, OwnerID: ownerID})
+	tenant, err := admin.Create(ctx, usecases.TenantInput{Name: name, Slug: slug, OwnerID: ownerID})
 	if errors.Is(err, usecases.ErrPermissionsNotInstalled) && tenant != nil {
 		ctx.Warning("Tenant " + strconv.FormatUint(uint64(tenant.ID), 10) + ": " + err.Error())
 	} else if err != nil {
@@ -124,7 +124,7 @@ func createSingle(ctx console.Context, repo contracts.Repository, permissions *u
 	if err != nil {
 		return err
 	}
-	owned, release, err := locks.Acquire(domain.WithCommand(ctx), "tenancy:single-provision", true)
+	owned, release, err := locks.Acquire(ctx, "tenancy:single-provision", true)
 	if err != nil {
 		return err
 	}

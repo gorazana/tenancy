@@ -150,7 +150,7 @@ func (r *Tenants) CreateTenant(ctx context.Context, in contracts.TenantInput, co
 	name = strings.TrimSpace(name)
 	normalized, err := domain.NormalizeSlug(slug)
 	// Only System work creates a tenant without an operator (ADR-23 R59.8.2).
-	if err != nil || name == "" || len(name) > 200 || (ownerID == 0 && !domain.SystemWork(ctx)) {
+	if err != nil || name == "" || len(name) > 200 || (ownerID == 0 && kernelscope.From(ctx).Actor.Kind != kernelscope.System) {
 		return nil, domain.ErrInvalid
 	}
 	if connection == "" {

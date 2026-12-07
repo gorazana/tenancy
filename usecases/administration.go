@@ -281,10 +281,10 @@ func (a *Administration) Create(ctx context.Context, in TenantInput) (*domain.Te
 // an operator (itself, actor.Account(), or another one checked by the
 // repository); every other actor is refused, as authz already refuses it.
 func creator(ctx context.Context, ownerID uint) error {
-	if domain.SystemWork(ctx) {
+	actor := kernelscope.From(ctx).Actor
+	if actor.Kind == kernelscope.System {
 		return nil
 	}
-	actor := kernelscope.From(ctx).Actor
 	if _, ok := actor.Account(); !ok || actor.Kind != kernelscope.User {
 		return domain.ErrForbidden
 	}
