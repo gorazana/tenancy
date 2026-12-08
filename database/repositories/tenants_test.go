@@ -475,7 +475,8 @@ func TestMoveStartClaimsAndPendingJournalAreAtomic(t *testing.T) {
 }
 
 // PERF-015: IDsAfter is the keyset page of bounded tenant sweeps: ascending
-// IDs after the cursor, at most limit, never archived tenants.
+// IDs after the cursor, at most limit, never archived tenants; AllIDsAfter
+// includes them.
 func TestIDsAfterPagesNonArchivedTenants(t *testing.T) {
 	repo := repositoryFixture(t)
 	ctx := context.Background()
@@ -512,5 +513,10 @@ func TestIDsAfterPagesNonArchivedTenants(t *testing.T) {
 	}
 	if page, err := repo.IDsAfter(ctx, 0, 0); err != nil || len(page) != 0 {
 		t.Fatalf("zero limit: %v, %v", page, err)
+	}
+	// ADR-23 R61.5: AllIDsAfter, the store walk, keeps archived tenants.
+	all, err := repo.AllIDsAfter(ctx, ids[1], 2)
+	if err != nil || fmt.Sprint(all) != fmt.Sprint(ids[2:4]) {
+		t.Fatalf("AllIDsAfter = %v, %v; want %v", all, err, ids[2:4])
 	}
 }

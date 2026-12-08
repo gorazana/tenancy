@@ -66,9 +66,9 @@ func TestTenantEntryKeepsInfrastructureFailures(t *testing.T) {
 			if tc.repo.err != errOutage {
 				return
 			}
-			_, err = tenants.Resolve(context.Background(), &securityfake.Request{HostName: "org.example.test"})
+			_, _, err = tenants.EnterHost(context.Background(), &securityfake.Request{HostName: "org.example.test"})
 			if !errors.Is(err, errOutage) || errs.KindOf(err) != errs.Unavailable {
-				t.Fatalf("Resolve = %v, want the outage as Unavailable, not an unknown host", err)
+				t.Fatalf("EnterHost = %v, want the outage as Unavailable, not an unknown host", err)
 			}
 		})
 	}

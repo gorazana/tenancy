@@ -519,9 +519,10 @@ table in the same database as the shared store cannot be reached.
   opened and then failed is reported in `PurgedStore.Failed` and cannot be
   acknowledged. The engine is read from the profile's `diagnostic_driver`.
 - Afterwards each unprotected store is checked under its migration lock:
-  when none of the module's tables holds a row of any organisation, they are
-  dropped together with their `core_scoped_migrations` rows and data-only copy
-  records. Otherwise nothing is dropped there, so a shared table goes only
+  when none of the module's tables holds a row of any organisation, the
+  module's signatures are forgotten through core's `database.ForgetScoped`
+  (tenancy never writes `core_scoped_migrations`, ADR-23 R61.3), then the
+  tables are dropped together with their data-only copy records. Otherwise nothing is dropped there, so a shared table goes only
   after its last organisation.
 
 ### Tenant permission catalogues
@@ -677,8 +678,10 @@ platform realm of `WorkspaceLayout` and without a repeated realm badge.
   licence today, an available tier and an assigned domain. Every action
   returns to its tab. Only the selected, authorised tab receives database
   metadata.
-- **Lifecycle:** archiving keeps the data. Restore leaves the tenant
-  suspended until someone activates it.
+- **Lifecycle:** archiving keeps the data. Restore first migrates the
+  tenant's store (`migrate:scoped` walks `Stores.After`, archived tenants
+  included, ADR-23 R61.5), then leaves the tenant suspended until someone
+  activates it.
 - **Tiers** (`tenancy/landlord/Tiers`): search, column controls, confirmed
   deletion and optional server selection.
 - Profile and logo forms use `usePageForm`. Logo uploads are multipart with
@@ -983,7 +986,7 @@ SEARCH_CONCURRENCY=4   # previous search parallelism
   deadline, never a request's context. A name with no recorded database is
   remembered as unknown for `tenancy.resolver.miss_ttl` seconds
   (`TENANT_RESOLVER_MISS_TTL`, default 5, at most 1024 names). A landlord error is never remembered and answers 503.
-- **Unknown tenant hosts** are remembered by `Tenants.Resolve` for
+- **Unknown tenant hosts** are remembered by `Tenants.EnterHost` for
   `tenancy.resolver.host_miss_ttl` seconds (`TENANT_HOST_MISS_TTL`, default 5,
   at most 4096 hosts), so a repeated
   unknown host costs no query. Only "not found" is remembered: never a
@@ -1363,8 +1366,16 @@ defer release()
 // Pass scoped to repositories; they call database.Scoped(scoped).
 ```
 
+`Tenants.EnterHost(ctx, req)` maps the request host and enters its tenant
+(ADR-23 R61.1): an installation host returns `ctx` unchanged, an unknown host
+is `NotFound`, a malformed one `Invalid`. The host's owner is read again,
+without the miss cache, under the tenant's shared lock; if it moved, the new
+owner is tried once, and a second move is `Unavailable`
+`tenancy.host.changing`. Removing a domain holds the tenant's exclusive lock,
+so a host never leaves a tenant while a request entered through it runs.
 `Tenants.After(ctx, after, limit)` pages the ids of tenants that are not
-archived. `Tenants.Single(ctx)` is `(0, false, nil)` in a multi-organisation
+archived (the work walk); `Stores.After` pages every tenant, archived ones
+included (the store walk of `migrate:scoped`). `Tenants.Single(ctx)` is `(0, false, nil)` in a multi-organisation
 deployment; in a single-organisation deployment it is the organisation's id,
 or `Unavailable` `tenancy.single.unavailable` until `tenant:create`
 provisioned it, and then the same id for the life of the process.
@@ -1536,7 +1547,7 @@ tenant scope and stores, R45–R49, R60), with Core `v0.9.0`.
 Step 15:
 
 - **Breaking:** Tenancy provides core's `tenancy.stores` (`Stores.Locate`)
-  and `tenancy.tenants` (`Single`, `Find`, `After`, `Resolve`, `Enter`), each
+  and `tenancy.tenants` (`Single`, `Find`, `After`, `EnterHost`, `Enter`), each
   bound by its own provider (`TenancyStoresProvider`,
   `TenancyTenantsProvider`), instead of `tenancy.database`
   (`TenantDatabaseProvider`, `Manager.TenantDatabase`) and
@@ -1546,7 +1557,8 @@ Step 15:
   `Tenants.Find`; logos stay stored and served at `/tenant-logo`.
 - **Breaking:** the `Domains` middleware (`Domains`, `DomainsFor`,
   `ResolutionFailure`) is removed: core's `core.tenant` stage resolves and
-  enters the tenant. `Resolve.EnterHost` becomes `Resolve.Host` (no lock);
+  enters the tenant through `Tenants.EnterHost` (`Tenants.Resolve` is
+  removed, ADR-23 R61.1). `Resolve.EnterHost` becomes `Resolve.Host` (no lock);
   `middleware.Current` reads the tenant `Tenants.Enter` read under its lock.
   In a single-organisation deployment `Tenants.Single` is `Unavailable`
   (`tenancy.single.unavailable`) until the organisation is provisioned.

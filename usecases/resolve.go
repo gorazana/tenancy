@@ -66,8 +66,9 @@ func (a *Resolve) Enter(ctx context.Context, tenantID, userID uint) (*domain.Ten
 	return tenant, release, nil
 }
 
-// Host finds the tenant that owns host, for tenancy.Tenants.Resolve. It
-// takes no lock: Tenants.Enter checks the tenant's state under its lock.
+// Host finds the tenant that owns host, for the first lookup of
+// Tenants.EnterHost. It takes no lock: EnterHost reads the owner again with
+// Owner under the tenant's lock.
 // An unknown host is domain.ErrNotFound; a lookup that fails for another
 // reason (a database outage) keeps its cause (MAINT-010).
 //
@@ -88,6 +89,12 @@ func (a *Resolve) Host(ctx context.Context, host string) (*domain.Tenant, error)
 		return nil, err
 	}
 	return tenant, nil
+}
+
+// Owner finds the tenant that owns host without the miss cache: the read
+// Tenants.EnterHost makes under the tenant's lock (ADR-23 R61.1).
+func (a *Resolve) Owner(ctx context.Context, host string) (*domain.Tenant, error) {
+	return a.tenants.FindByHost(ctx, host)
 }
 
 // EnterTenant resolves storage before authentication without granting any account access.

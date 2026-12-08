@@ -341,8 +341,24 @@ func (a *Administration) Archive(ctx context.Context, id uint) error {
 		return a.repo.ArchiveTenant(ctx, id, true)
 	}), nil, nil)
 }
+
+// Restore unarchives a tenant. Its store is migrated first, under the
+// tenant's exclusive lock, so the tenant is never entered on an old schema
+// (ADR-23 R61.5); a failed migration leaves it archived.
 func (a *Administration) Restore(ctx context.Context, id uint) error {
-	return a.done(ctx, "tenant.restored", "tenant", id, "", a.manage.writableState(ctx, id, true, func() error { return a.repo.ArchiveTenant(ctx, id, false) }), nil, nil)
+	return a.done(ctx, "tenant.restored", "tenant", id, "", a.manage.writableState(ctx, id, true, func() error {
+		tenant, err := a.manage.tenants.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		if a.manage.storage == nil {
+			return errors.New("tenant storage is unavailable")
+		}
+		if err := a.manage.storage.Prepare(ctx, tenant.Connection); err != nil {
+			return err
+		}
+		return a.repo.ArchiveTenant(ctx, id, false)
+	}), nil, nil)
 }
 func (a *Administration) Tiers(ctx context.Context) ([]domain.Tier, error) { return a.repo.Tiers(ctx) }
 func (a *Administration) SaveTier(ctx context.Context, in TierInput) error {

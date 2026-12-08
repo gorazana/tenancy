@@ -1,8 +1,10 @@
 package usecases
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -25,7 +27,7 @@ const (
 )
 
 // Tenants implements core's tenancy.Tenants port (ADR-23 R45, R60.1): it
-// lists tenants, resolves request hosts and enters a tenant with its shared
+// lists tenants, enters the tenant of a request host with its shared
 // operation lock for a request, a job or a command.
 type Tenants struct {
 	resolve *Resolve
@@ -44,6 +46,10 @@ type Tenants struct {
 
 	mu     sync.Mutex
 	single kernelscope.TenantID
+
+	// beforeEnter runs between the host lookup and Enter; tests move the
+	// host there (ADR-23 R61.1).
+	beforeEnter func(host string)
 }
 
 var _ coretenancy.Tenants = (*Tenants)(nil)
@@ -134,31 +140,45 @@ func (t *Tenants) Find(ctx context.Context, ids ...kernelscope.TenantID) (map[ke
 	return out, nil
 }
 
-// tenantPages is the keyset listing of the tenant repository.
+// tenantPages is the keyset listing of the tenant repository: IDsAfter
+// without archived tenants, AllIDsAfter with them.
 type tenantPages interface {
 	IDsAfter(ctx context.Context, after uint, limit int) ([]uint, error)
+	AllIDsAfter(ctx context.Context, after uint, limit int) ([]uint, error)
 }
 
 // After lists at most limit ids of tenants that are not archived, greater
-// than after, in ascending order (PERF-015).
+// than after, in ascending order (PERF-015): the tenants work may run for
+// (ADR-23 R61.5).
 func (t *Tenants) After(ctx context.Context, after kernelscope.TenantID, limit int) ([]kernelscope.TenantID, error) {
+	return walkTenants(ctx, t.tenants, after, limit, false)
+}
+
+// walkTenants pages tenant ids ascending after after; archived adds
+// archived tenants.
+func walkTenants(ctx context.Context, tenants contracts.Repository, after kernelscope.TenantID, limit int, archived bool) ([]kernelscope.TenantID, error) {
 	if limit < 1 || limit > 1000 {
 		return nil, errs.New(errs.Invalid, "tenancy.tenants.invalid_limit", "core.errors.invalid")
 	}
 	var ids []uint
-	if pages, ok := t.tenants.(tenantPages); ok {
-		page, err := pages.IDsAfter(ctx, uint(after), limit)
+	if pages, ok := tenants.(tenantPages); ok {
+		page := pages.IDsAfter
+		if archived {
+			page = pages.AllIDsAfter
+		}
+		found, err := page(ctx, uint(after), limit)
 		if err != nil {
 			return nil, unavailable(err)
 		}
-		ids = page
+		ids = found
 	} else {
-		all, err := t.tenants.List(ctx)
+		all, err := tenants.List(ctx)
 		if err != nil {
 			return nil, unavailable(err)
 		}
+		slices.SortFunc(all, func(a, b domain.Tenant) int { return cmp.Compare(a.ID, b.ID) })
 		for _, tenant := range all {
-			if tenant.Status != domain.StatusArchived && tenant.ID > uint(after) && len(ids) < limit {
+			if (archived || tenant.Status != domain.StatusArchived) && tenant.ID > uint(after) && len(ids) < limit {
 				ids = append(ids, tenant.ID)
 			}
 		}
@@ -170,23 +190,65 @@ func (t *Tenants) After(ctx context.Context, after kernelscope.TenantID, limit i
 	return out, nil
 }
 
-// Resolve maps a request host: an installation host is 0, a tenant domain
-// its tenant, anything else NotFound. In a single deployment only the one
-// organisation's domains resolve. It takes no lock; Enter checks the
-// tenant's state under its lock.
-func (t *Tenants) Resolve(ctx context.Context, req security.Request) (kernelscope.TenantID, error) {
+// EnterHost maps the request's host and, for a tenant host, enters that
+// tenant as Enter does (ADR-23 R61.1). An installation host returns ctx
+// unchanged with a release that does nothing; an unknown host is NotFound
+// and, in a single deployment, so is a host of another tenant.
+//
+// The host's owner is read again under the tenant's shared operation lock,
+// without the miss cache. Every path that takes a host away from a tenant
+// holds that tenant's exclusive lock, so a binding confirmed here stays valid
+// until release. When the owner changed in between, the lock is released and
+// the new owner is tried once; a second change is Unavailable
+// (tenancy.host.changing).
+func (t *Tenants) EnterHost(ctx context.Context, req security.Request) (context.Context, func(), error) {
 	mode := t.mode()
 	if mode != ModeMulti && mode != ModeSingle {
-		return 0, singleUnavailable()
+		return nil, nil, singleUnavailable()
 	}
 	host, err := domain.NormalizeHost(req.Host())
 	if err != nil {
-		return 0, errs.New(errs.Invalid, "tenancy.host.invalid", "core.errors.invalid")
+		return nil, nil, errs.New(errs.Invalid, "tenancy.host.invalid", "core.errors.invalid")
 	}
 	if t.installation[host] {
-		return 0, nil
+		return ctx, func() {}, nil
 	}
-	tenant, err := t.resolve.Host(ctx, host)
+	id, err := t.owner(ctx, mode, host, true)
+	for attempt := 0; ; attempt++ {
+		if err != nil {
+			return nil, nil, err
+		}
+		if t.beforeEnter != nil {
+			t.beforeEnter(host)
+		}
+		scoped, release, enterErr := t.Enter(ctx, id)
+		if enterErr != nil {
+			return nil, nil, enterErr
+		}
+		var current kernelscope.TenantID
+		current, err = t.owner(scoped, mode, host, false)
+		if err == nil && current == id {
+			return scoped, release, nil
+		}
+		release()
+		if err == nil && attempt > 0 {
+			return nil, nil, errs.New(errs.Unavailable, "tenancy.host.changing", "core.errors.unavailable")
+		}
+		id = current
+	}
+}
+
+// owner returns the tenant that owns a normalized tenant host. cached lets
+// the negative-host cache answer (PERF-F15d); the read under the lock passes
+// false and always reaches the repository.
+func (t *Tenants) owner(ctx context.Context, mode, host string, cached bool) (kernelscope.TenantID, error) {
+	var tenant *domain.Tenant
+	var err error
+	if cached {
+		tenant, err = t.resolve.Host(ctx, host)
+	} else {
+		tenant, err = t.resolve.Owner(ctx, host)
+	}
 	if errors.Is(err, domain.ErrNotFound) {
 		return 0, errs.New(errs.NotFound, "tenancy.host.unknown", "core.errors.not_found")
 	}
@@ -336,6 +398,13 @@ func (s *Stores) Locate(ctx context.Context, id kernelscope.TenantID) (coretenan
 		return coretenancy.Store{}, unavailable(err)
 	}
 	return s.store(ctx, tenant.Connection)
+}
+
+// After lists every existing tenant Locate answers for, archived ones
+// included, ids ascending after after: migrate:scoped walks it so an archived
+// tenant's store keeps its schema current (ADR-23 R61.5).
+func (s *Stores) After(ctx context.Context, after kernelscope.TenantID, limit int) ([]kernelscope.TenantID, error) {
+	return walkTenants(ctx, s.tenants, after, limit, true)
 }
 
 func (s *Stores) store(ctx context.Context, connection string) (coretenancy.Store, error) {

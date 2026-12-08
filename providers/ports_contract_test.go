@@ -183,11 +183,33 @@ func (tenantsFixture) Host(_ *testing.T, id scope.TenantID) string {
 }
 func (tenantsFixture) InstallationHost() string                      { return "admin.example.test" }
 func (tenantsFixture) UnknownHost() string                           { return "nowhere.example.test" }
+func (tenantsFixture) InvalidHost() string                           { return "bad host" }
 func (f tenantsFixture) Suspend(t *testing.T, id scope.TenantID)     { f.suspend(t, id) }
 func (f tenantsFixture) Busy(t *testing.T, id scope.TenantID) func() { return f.busy(t, id) }
 func (f tenantsFixture) Exclusive(ctx context.Context, id scope.TenantID) (func(), error) {
 	_, release, err := f.locks.Acquire(ctx, fmt.Sprintf("tenant:%d", id), true)
 	return release, err
+}
+
+// Reassign moves host as domain management does (ADR-23 R61.1): the owner's
+// exclusive operation lock is held while the binding is removed, then the
+// host is added to the new tenant, which needs no lock of that tenant.
+func (f tenantsFixture) Reassign(t *testing.T, host string, to scope.TenantID) error {
+	ctx := scope.WithActor(context.Background(), scope.Actor{Kind: scope.System})
+	owner, err := f.repo.FindByHost(ctx, host)
+	if err != nil {
+		return err
+	}
+	locked, release, err := f.locks.Acquire(ctx, fmt.Sprintf("tenant:%d", owner.ID), true)
+	if err != nil {
+		return err
+	}
+	err = f.repo.RemoveDomain(locked, owner.ID, host)
+	release()
+	if err != nil {
+		return err
+	}
+	return f.repo.AddDomain(ctx, uint(to), host)
 }
 
 func TestTenantsPassesCoreSuite(t *testing.T) {
@@ -202,7 +224,16 @@ type storesFixture struct {
 }
 
 func (f *storesFixture) Stores() coretenancy.Stores { return f.stores }
-func (*storesFixture) Reduced() bool                { return false }
+func (f *storesFixture) WorkTenants() coretenancy.Tenants {
+	return f.tenants
+}
+func (f *storesFixture) Archive(t *testing.T, id scope.TenantID) {
+	t.Helper()
+	if err := f.repo.ArchiveTenant(t.Context(), uint(id), true); err != nil {
+		t.Fatal(err)
+	}
+}
+func (*storesFixture) Reduced() bool { return false }
 func (f *storesFixture) Tenants(t *testing.T) []scope.TenantID {
 	if f.ids == nil {
 		f.ids = f.create(t, 2)

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/gorazana/core/kernel/errs"
+
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -24,17 +26,26 @@ func (r *listingRepository) List(context.Context) ([]domain.Tenant, error) {
 type keysetRepository struct{ *listingRepository }
 
 func (r keysetRepository) IDsAfter(_ context.Context, after uint, limit int) ([]uint, error) {
+	return r.page(after, limit, false), nil
+}
+
+func (r keysetRepository) AllIDsAfter(_ context.Context, after uint, limit int) ([]uint, error) {
+	return r.page(after, limit, true), nil
+}
+
+func (r keysetRepository) page(after uint, limit int, archived bool) []uint {
 	ids := []uint{}
 	for _, tenant := range r.tenants {
-		if tenant.ID > after && tenant.Status != domain.StatusArchived && len(ids) < limit {
+		if tenant.ID > after && (archived || tenant.Status != domain.StatusArchived) && len(ids) < limit {
 			ids = append(ids, tenant.ID)
 		}
 	}
-	return ids, nil
+	return ids
 }
 
-// PERF-015: After pages non-archived tenants after the cursor, by keyset
-// when the repository offers it, without loading the full list.
+// PERF-015, ADR-23 R61.5: Tenants.After pages non-archived tenants after the
+// cursor and Stores.After every tenant, archived included, by keyset when the
+// repository offers it, without loading the full list.
 func TestTenantsAfter(t *testing.T) {
 	base := &listingRepository{}
 	for id := uint(1); id <= 6; id++ {
@@ -54,6 +65,17 @@ func TestTenantsAfter(t *testing.T) {
 		rest, err := ops.After(context.Background(), 4, 3)
 		if err != nil || fmt.Sprint(rest) != "[5 6]" {
 			t.Fatalf("%T second page %v %v", repo, rest, err)
+		}
+		stores := NewStores(repo, namedStores{})
+		all, err := stores.After(context.Background(), 0, 4)
+		if err != nil || fmt.Sprint(all) != "[1 2 3 4]" {
+			t.Fatalf("%T Stores.After first page %v %v", repo, all, err)
+		}
+		if rest, err := stores.After(context.Background(), 4, 4); err != nil || fmt.Sprint(rest) != "[5 6]" {
+			t.Fatalf("%T Stores.After second page %v %v", repo, rest, err)
+		}
+		if _, err := stores.After(context.Background(), 0, 1001); errs.KindOf(err) != errs.Invalid {
+			t.Fatalf("Stores.After(limit 1001) = %v; want Invalid", err)
 		}
 		if _, keyset := repo.(keysetRepository); keyset && base.listings != 0 {
 			t.Fatal("keyset paging loaded the full tenant list")

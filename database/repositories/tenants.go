@@ -316,6 +316,17 @@ func (r *Tenants) IDsAfter(ctx context.Context, after uint, limit int) ([]uint, 
 	return ids, err
 }
 
+// AllIDsAfter is IDsAfter with archived tenants included: the store walk of
+// tenancy.Stores.After (ADR-23 R61.5).
+func (r *Tenants) AllIDsAfter(ctx context.Context, after uint, limit int) ([]uint, error) {
+	ids := []uint{}
+	if limit <= 0 {
+		return ids, nil
+	}
+	err := r.query(ctx).Model(&entities.Tenant{}).Where("id > ?", after).Order("id").Limit(limit).Pluck("id", &ids)
+	return ids, err
+}
+
 func (r *Tenants) ListForUser(ctx context.Context, userID uint) ([]domain.Tenant, error) {
 	account, exists, err := r.account(ctx, userID)
 	if err != nil {

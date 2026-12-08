@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	coretenancy "github.com/gorazana/core/contracts/tenancy"
 )
 
 // module:purge removes a module's tenant tables. Only tables this manager
@@ -132,10 +134,16 @@ func (m *Manager) PurgeModuleRows(ctx context.Context, name string, tenantID uin
 }
 
 // DropModuleTables drops the named tables from one store once none of them
-// holds a row of any tenant, children first, together with their
-// core_scoped_migrations rows and data-only copy records, in one transaction. If
-// any table still holds rows nothing is dropped and the remaining row counts
-// are returned: a shared table goes only after its last organisation.
+// holds a row of any tenant, children first, together with their data-only
+// copy records, in one transaction. If any table still holds rows nothing is
+// dropped or forgotten and the remaining row counts are returned: a shared
+// table goes only after its last organisation.
+//
+// Once the tables are found empty, and before they are dropped, the module's
+// migration signatures are forgotten through core's database.ForgetScoped
+// (ADR-23 R61.3); tenancy never writes core_scoped_migrations. A failure
+// after that leaves tables whose signatures are forgotten, which the next
+// MigrateScoped repairs by running their re-runnable Ups again.
 //
 // It takes the store's migration lock, as Prepare does, so a concurrent
 // tenant:migrate neither recreates nor reads a half-dropped set.
@@ -159,55 +167,46 @@ func (m *Manager) DropModuleTables(ctx context.Context, name string, tables, mig
 		return nil, nil, err
 	}
 	defer release()
-	tx, err := c.pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
-	if err != nil {
-		return nil, nil, err
-	}
-	defer tx.Rollback()
-	if err := exemptIdleTimeout(ctx, tx, c.config.Driver); err != nil {
-		return nil, nil, err
-	}
-	present, err := c.presentOn(ctx, tx, tables)
-	if err != nil {
-		return nil, nil, err
-	}
-	if c.config.Driver == "PostgreSQL" && len(present) > 0 {
-		// No writer may add a row between the emptiness check and the drop.
-		locked := make([]string, len(present))
-		for i, table := range present {
-			locked[i] = c.table(table)
+	forget := func() error {
+		if len(migrations) == 0 {
+			return nil
 		}
-		if _, err := tx.ExecContext(ctx, "LOCK TABLE "+strings.Join(locked, ",")+" IN ACCESS EXCLUSIVE MODE"); err != nil {
+		if m.forgetScoped == nil {
+			return errors.New("tenant storage has no scoped-migration forgetter")
+		}
+		return m.forgetScoped(ctx, coretenancy.Store{Connection: name, Prefix: c.config.Prefix}, migrations...)
+	}
+	tx, present, remaining, err := c.emptyModuleTables(ctx, tables)
+	if err != nil || len(remaining) > 0 {
+		return nil, remaining, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if c.config.Driver != "PostgreSQL" {
+		// SQLite: ForgetScoped writes through core's own connection, which
+		// this transaction's read lock would block, so it is closed first and
+		// the emptiness checked again in a new one before the drop. Rows
+		// added in between keep the tables with their signatures forgotten,
+		// the safe side (ADR-23 R61.3).
+		if err := tx.Rollback(); err != nil {
 			return nil, nil, err
 		}
-	}
-	remaining = map[string]int64{}
-	for _, table := range present {
-		var count int64
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+c.table(table)).Scan(&count); err != nil {
+		if err := forget(); err != nil {
 			return nil, nil, err
 		}
-		if count > 0 {
-			remaining[table] = count
+		tx, present, remaining, err = c.emptyModuleTables(ctx, tables)
+		if err != nil || len(remaining) > 0 {
+			return nil, remaining, err
 		}
-	}
-	if len(remaining) > 0 {
-		return nil, remaining, nil
+	} else if err := forget(); err != nil {
+		// PostgreSQL: the tables stay locked in this transaction while core
+		// forgets the signatures on its own connection.
+		return nil, nil, err
 	}
 	for i := len(present) - 1; i >= 0; i-- {
 		if _, err := tx.ExecContext(ctx, "DROP TABLE "+c.table(present[i])); err != nil {
 			return nil, nil, fmt.Errorf("drop %s: %w", present[i], err)
 		}
 		dropped = append(dropped, present[i])
-	}
-	if held, err := c.hasTableOn(ctx, tx, scopedMigrations); err != nil {
-		return nil, nil, err
-	} else if held {
-		for _, signature := range migrations {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM "+c.table(scopedMigrations)+" WHERE signature = "+c.placeholder(1), signature); err != nil {
-				return nil, nil, err
-			}
-		}
 	}
 	if held, err := c.hasTableOn(ctx, tx, retainedCopies); err != nil {
 		return nil, nil, err
@@ -222,4 +221,51 @@ func (m *Manager) DropModuleTables(ctx context.Context, name string, tables, mig
 		return nil, nil, err
 	}
 	return dropped, map[string]int64{}, nil
+}
+
+// emptyModuleTables opens the purge's serializable transaction, finds which
+// of tables the store holds (locked against writers on PostgreSQL) and counts
+// their rows. With rows remaining, or on an error, the transaction is already
+// rolled back; otherwise the caller owns it.
+func (c connection) emptyModuleTables(ctx context.Context, tables []string) (*sql.Tx, []string, map[string]int64, error) {
+	tx, err := c.pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	fail := func(err error) (*sql.Tx, []string, map[string]int64, error) {
+		_ = tx.Rollback()
+		return nil, nil, nil, err
+	}
+	if err := exemptIdleTimeout(ctx, tx, c.config.Driver); err != nil {
+		return fail(err)
+	}
+	present, err := c.presentOn(ctx, tx, tables)
+	if err != nil {
+		return fail(err)
+	}
+	if c.config.Driver == "PostgreSQL" && len(present) > 0 {
+		// No writer may add a row between the emptiness check and the drop.
+		locked := make([]string, len(present))
+		for i, table := range present {
+			locked[i] = c.table(table)
+		}
+		if _, err := tx.ExecContext(ctx, "LOCK TABLE "+strings.Join(locked, ",")+" IN ACCESS EXCLUSIVE MODE"); err != nil {
+			return fail(err)
+		}
+	}
+	remaining := map[string]int64{}
+	for _, table := range present {
+		var count int64
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+c.table(table)).Scan(&count); err != nil {
+			return fail(err)
+		}
+		if count > 0 {
+			remaining[table] = count
+		}
+	}
+	if len(remaining) > 0 {
+		_ = tx.Rollback()
+		return nil, nil, remaining, nil
+	}
+	return tx, present, remaining, nil
 }

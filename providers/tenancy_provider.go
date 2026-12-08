@@ -98,6 +98,11 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 		manager.SetScopedMigrator(func(ctx context.Context, store coretenancy.Store) error {
 			return coredatabase.MigrateScoped(ctx, app, store)
 		})
+		// Only core writes core_scoped_migrations: a module purge forgets
+		// its signatures through ForgetScoped (ADR-23 R61.3).
+		manager.SetScopedForgetter(func(ctx context.Context, store coretenancy.Store, signatures ...string) error {
+			return coredatabase.ForgetScoped(ctx, app, store, signatures...)
+		})
 		manager.SetResolver(func(ctx context.Context, name string) (bool, error) {
 			databases, err := makeService[*usecases.Databases](app, DatabasesBinding)
 			if err != nil {

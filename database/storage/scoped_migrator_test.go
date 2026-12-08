@@ -5,8 +5,23 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	coretenancy "github.com/gorazana/core/contracts/tenancy"
+	"github.com/gorazana/core/kernel/errs"
+)
+
+// forgetCall records one call of the ForgetScoped double.
+type forgetCall struct {
+	store      coretenancy.Store
+	signatures []string
+}
+
+// forgetCalls lists the double's calls; forgetHook, when set, runs inside
+// it before anything is deleted (its error is returned). Tests reset both.
+var (
+	forgetCalls []forgetCall
+	forgetHook  func(c connection) error
 )
 
 // Storage tests run core's scoped-migration contract (database.MigrateScoped,
@@ -14,6 +29,41 @@ import (
 // order, each signature recorded in the store's core_scoped_migrations right
 // after its Up, recorded signatures skipped.
 func init() {
+	// Core's ForgetScoped contract (ADR-23 R61.3): the store checked, a
+	// registered signature refused with nothing deleted, recorded signatures
+	// deleted, unknown ones ignored, a missing table not an error.
+	testScopedForgetter = func(m *Manager) ScopedForgetter {
+		return func(ctx context.Context, store coretenancy.Store, signatures ...string) error {
+			forgetCalls = append(forgetCalls, forgetCall{store: store, signatures: signatures})
+			c, err := m.connection(store.Connection)
+			if err != nil {
+				return err
+			}
+			if store.Prefix != c.config.Prefix {
+				return errors.New("store prefix differs from its connection's")
+			}
+			for _, migration := range m.migrations {
+				if slices.Contains(signatures, migration.Signature) {
+					return errs.New(errs.Invalid, "core.database.scoped_migration_registered", "core.errors.invalid")
+				}
+			}
+			if forgetHook != nil {
+				if err := forgetHook(c); err != nil {
+					return err
+				}
+			}
+			held, err := c.hasTableOn(ctx, c.pool, scopedMigrations)
+			if err != nil || !held {
+				return err
+			}
+			for _, signature := range signatures {
+				if _, err := c.pool.ExecContext(ctx, "DELETE FROM "+c.table(scopedMigrations)+" WHERE signature = "+c.placeholder(1), signature); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
 	testScopedMigrator = func(m *Manager) ScopedMigrator {
 		return func(ctx context.Context, store coretenancy.Store) error {
 			c, err := m.connection(store.Connection)

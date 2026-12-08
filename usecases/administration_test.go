@@ -87,10 +87,45 @@ func TestTierCreateAndUpdateAreDistinctWhileCatalogueLocked(t *testing.T) {
 	}
 }
 
+// restoreStorage records Prepare with the lock state and the archive writes
+// already made.
+type restoreStorage struct {
+	contracts.Storage
+	locks    *administrationLocks
+	repo     *administrationRepository
+	err      error
+	prepared []string
+}
+
+func (s *restoreStorage) Prepare(_ context.Context, connection string) error {
+	if s.locks.held == 0 || !s.locks.exclusive || s.repo.writes != 0 {
+		return errors.New("prepared outside the exclusive lock or after unarchiving")
+	}
+	s.prepared = append(s.prepared, connection)
+	return s.err
+}
+
+// ADR-23 R61.5: unarchiving migrates the tenant's store first, under its
+// exclusive lock; a failed migration leaves the tenant archived.
+func TestRestoreMigratesTheStoreBeforeUnarchiving(t *testing.T) {
+	repo := &administrationRepository{}
+	locks := &administrationLocks{}
+	storage := &restoreStorage{locks: locks, repo: repo, err: errors.New("migration failed")}
+	manage := NewManage(&tenantRepository{tenant: domain.Tenant{ID: 7, Status: domain.StatusArchived, Connection: "tdb_7"}}, storage, locks)
+	admin := NewAdministration(repo, manage, locks)
+	if err := admin.Restore(context.Background(), 7); !errors.Is(err, storage.err) || repo.writes != 0 {
+		t.Fatalf("Restore = %v after %d writes; want the migration failure and none", err, repo.writes)
+	}
+	storage.err = nil
+	if err := admin.Restore(context.Background(), 7); err != nil || repo.writes != 1 || len(storage.prepared) != 2 || storage.prepared[1] != "tdb_7" {
+		t.Fatalf("Restore = %v, writes %d, prepared %v", err, repo.writes, storage.prepared)
+	}
+}
+
 func TestArchivedTenantAllowsOnlyRestoreMetadataMutation(t *testing.T) {
 	repo := &administrationRepository{}
 	locks := &administrationLocks{}
-	manage := NewManage(&tenantRepository{tenant: domain.Tenant{ID: 7, Status: domain.StatusArchived}}, nil, locks)
+	manage := NewManage(&tenantRepository{tenant: domain.Tenant{ID: 7, Status: domain.StatusArchived}}, &tenantStorage{}, locks)
 	admin := NewAdministration(repo, manage, locks)
 	if err := admin.Update(context.Background(), 7, TenantInput{Name: "Changed", Slug: "changed"}); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("archived rename: %v", err)

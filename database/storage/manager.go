@@ -65,6 +65,9 @@ type Manager struct {
 	// scoped is core's scoped-migration runner for one store
 	// (database.MigrateScoped, ADR-23 R48); SetScopedMigrator installs it.
 	scoped ScopedMigrator
+	// forgetScoped is core's database.ForgetScoped for one store (ADR-23 R61.3);
+	// SetScopedForgetter installs it.
+	forgetScoped ScopedForgetter
 }
 
 // ScopedMigrator applies the registered scoped migrations a store does not
@@ -74,14 +77,28 @@ type ScopedMigrator func(ctx context.Context, store coretenancy.Store) error
 // SetScopedMigrator installs core's runner; without one Prepare fails.
 func (m *Manager) SetScopedMigrator(migrate ScopedMigrator) { m.scoped = migrate }
 
+// ScopedForgetter deletes signatures from a store's core_scoped_migrations
+// (core's database.ForgetScoped bound to the application). Tenancy never
+// writes that table itself (ADR-23 R61.3).
+type ScopedForgetter func(ctx context.Context, store coretenancy.Store, signatures ...string) error
+
+// SetScopedForgetter installs core's ForgetScoped; without one a purge that
+// would drop tables fails.
+func (m *Manager) SetScopedForgetter(forget ScopedForgetter) { m.forgetScoped = forget }
+
+// testScopedForgetter gives a manager built by a test its forgetter (nil in
+// production: the provider installs core's).
+var testScopedForgetter func(*Manager) ScopedForgetter
+
 // testScopedMigrator gives a manager built by a test its runner (a seam for
 // tests, nil in production: the provider installs core's).
 var testScopedMigrator func(*Manager) ScopedMigrator
 
 // scopedMigrations is the store-level table core's runner records applied
-// scoped migrations in (ADR-23 R48). It has no tenant_id: it describes the
-// store, not a tenant, so it is never carried as tenant data.
-const scopedMigrations = "core_scoped_migrations"
+// scoped migrations in (ADR-23 R48, R61.2). It has no tenant_id: it describes
+// the store, not a tenant, so it is never carried as tenant data. Tenancy
+// only reads it.
+const scopedMigrations = coredatabase.ScopedMigrationsTable
 
 type connection struct {
 	pool   *sql.DB
@@ -152,9 +169,6 @@ func NewManager(database orm.Orm, schemas schema.Schema, cfg config.Config, regi
 	for _, mod := range registry.Modules() {
 		manifest := mod.Manifest()
 		for _, name := range manifest.Storage.Scoped {
-			if name == scopedMigrations && manifest.Key == "core" {
-				continue // store metadata, not tenant data
-			}
 			if !identifier.MatchString(name) || reserved[name] || m.byName[name] != "" || installation[name] != "" {
 				return nil, fmt.Errorf("invalid or duplicate tenant table %q", name)
 			}
@@ -226,6 +240,9 @@ func newManager(database orm.Orm, schemas schema.Schema, cfg config.Config) (*Ma
 	m.locks = locks
 	if testScopedMigrator != nil {
 		m.scoped = testScopedMigrator(m)
+	}
+	if testScopedForgetter != nil {
+		m.forgetScoped = testScopedForgetter(m)
 	}
 	return m, nil
 }

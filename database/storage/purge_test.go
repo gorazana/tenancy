@@ -2,10 +2,15 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
+
+	coretenancy "github.com/gorazana/core/contracts/tenancy"
+	coredatabase "github.com/gorazana/core/database"
+	"github.com/gorazana/core/kernel/errs"
 )
 
 var retiredNames = []string{"old_lists", "old_items"}
@@ -193,9 +198,9 @@ func TestPurgeRefusesTablesThatAreNotTenantData(t *testing.T) {
 	}
 }
 
-// An installed module may be purged before its removal: its registered tables
-// are named. The next tenant:migrate then recreates them empty.
-func TestPurgeOfRegisteredTablesIsUndoneByMigrate(t *testing.T) {
+// An installed module's signatures are still registered: core's ForgetScoped
+// refuses them (ADR-23 R61.3), so its emptied tables and history stay.
+func TestPurgeOfRegisteredTablesIsRefusedByCore(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	shared := scoped(t, f.manager, "shared")
@@ -203,16 +208,56 @@ func TestPurgeOfRegisteredTablesIsUndoneByMigrate(t *testing.T) {
 	if _, err := f.manager.PurgeModuleRows(ctx, "shared", 1, []string{"notes"}); err != nil {
 		t.Fatal(err)
 	}
-	if dropped, _, err := f.manager.DropModuleTables(ctx, "shared", []string{"notes"}, []string{"create_notes"}); err != nil || !slices.Equal(dropped, []string{"notes"}) {
+	dropped, _, err := f.manager.DropModuleTables(ctx, "shared", []string{"notes"}, []string{"create_notes"})
+	if !errs.Is(err, "core.database.scoped_migration_registered") || len(dropped) != 0 {
+		t.Fatalf("dropped %v, %v; want core's refusal", dropped, err)
+	}
+	if !hasTable(t, shared, "notes") || !slices.Contains(signatures(t, shared), "create_notes") {
+		t.Fatal("a refused purge dropped the registered table or its history")
+	}
+}
+
+// ADR-23 R61.3: the purge forgets signatures through core, only once the
+// tables are empty, before it drops them; a failure there keeps the tables.
+func TestDropModuleTablesForgetsThroughCoreBeforeTheDrop(t *testing.T) {
+	t.Cleanup(func() { forgetCalls, forgetHook = nil, nil })
+	f := retiredFixture(t)
+	ctx := context.Background()
+	shared := scoped(t, f.manager, "shared")
+	seedRetired(t, shared)
+	run(t, shared, "INSERT INTO "+shared.table(coredatabase.ScopedMigrationsTable)+" (signature) VALUES ('create_old_tables')")
+	forgetCalls = nil
+	if _, remaining, err := f.manager.DropModuleTables(ctx, "shared", retiredNames, []string{"create_old_tables"}); err != nil || len(remaining) == 0 || len(forgetCalls) != 0 {
+		t.Fatalf("rows remaining: %v, %v, %d forget calls; want none", remaining, err, len(forgetCalls))
+	}
+	for _, tenant := range []uint{1, 2} {
+		if _, err := f.manager.PurgeModuleRows(ctx, "shared", tenant, retiredNames); err != nil {
+			t.Fatal(err)
+		}
+	}
+	failure := errors.New("forget failed")
+	forgetHook = func(c connection) error { return failure }
+	if _, _, err := f.manager.DropModuleTables(ctx, "shared", retiredNames, []string{"create_old_tables"}); !errors.Is(err, failure) {
+		t.Fatalf("DropModuleTables = %v; want the forget failure", err)
+	}
+	if !hasTable(t, shared, "old_lists") || !hasTable(t, shared, "old_items") {
+		t.Fatal("tables dropped although forgetting failed")
+	}
+	forgetCalls = nil
+	forgetHook = func(c connection) error {
+		if !hasTable(t, c, "old_lists") || !hasTable(t, c, "old_items") {
+			return errors.New("tables dropped before the signatures were forgotten")
+		}
+		return nil
+	}
+	dropped, _, err := f.manager.DropModuleTables(ctx, "shared", retiredNames, []string{"create_old_tables"})
+	if err != nil || len(dropped) != 2 {
 		t.Fatalf("dropped %v, %v", dropped, err)
 	}
-	if hasTable(t, shared, "notes") || slices.Contains(signatures(t, shared), "create_notes") {
-		t.Fatal("the registered table or its history survived")
+	if len(forgetCalls) != 1 || forgetCalls[0].store != (coretenancy.Store{Connection: "shared", Prefix: shared.config.Prefix}) || !slices.Equal(forgetCalls[0].signatures, []string{"create_old_tables"}) {
+		t.Fatalf("forget calls %+v; want one for the shared store", forgetCalls)
 	}
-	if err := f.manager.Prepare(ctx, "shared"); err != nil {
-		t.Fatal(err)
-	}
-	if !hasTable(t, shared, "notes") || count(t, f.manager, 1, "shared", "notes") != 0 {
-		t.Fatal("migrate did not recreate the purged table empty")
+	if slices.Contains(signatures(t, shared), "create_old_tables") {
+		t.Fatal("the signature survived")
 	}
 }

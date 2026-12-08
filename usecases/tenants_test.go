@@ -51,9 +51,13 @@ func (singleHosts) FindByHost(context.Context, string) (*domain.Tenant, error) {
 	return &domain.Tenant{ID: 8, Status: domain.StatusActive}, nil
 }
 
+func (singleHosts) Get(context.Context, uint) (*domain.Tenant, error) {
+	return &domain.Tenant{ID: 8, Status: domain.StatusActive}, nil
+}
+
 // A single deployment serves only its one organisation's hosts; an unread
 // selection or an invalid mode answers Unavailable, never another tenant.
-func TestResolveInASingleDeployment(t *testing.T) {
+func TestEnterHostInASingleDeployment(t *testing.T) {
 	request := &securityfake.Request{HostName: "tenant.example.test"}
 	for _, tc := range []struct {
 		mode      string
@@ -68,15 +72,22 @@ func TestResolveInASingleDeployment(t *testing.T) {
 		{"invalid", 8, true, errs.Unavailable, 0},
 		{ModeMulti, 0, false, 0, 8},
 	} {
-		tenants := NewTenants(NewResolve(singleHosts{}, nil), singleHosts{}, []string{"admin.example.test"}, func() string { return tc.mode }, func() uint { return tc.selection })
-		got, err := tenants.Resolve(t.Context(), request)
+		tenants := NewTenants(NewResolve(singleHosts{}, &countingLocks{}), singleHosts{}, []string{"admin.example.test"}, func() string { return tc.mode }, func() uint { return tc.selection })
+		scoped, release, err := tenants.EnterHost(t.Context(), request)
+		got := kernelscope.TenantID(0)
+		if err == nil {
+			got = kernelscope.From(scoped).Tenant
+			release()
+		}
 		if got != tc.want || (err != nil) != tc.fails || (tc.fails && errs.KindOf(err) != tc.kind) {
-			t.Fatalf("%s/%d: Resolve = %d, %v; want %d, kind %v", tc.mode, tc.selection, got, err, tc.want, tc.kind)
+			t.Fatalf("%s/%d: EnterHost = %d, %v; want %d, kind %v", tc.mode, tc.selection, got, err, tc.want, tc.kind)
 		}
 		if tc.mode == ModeSingle && tc.selection == 8 {
-			if id, err := tenants.Resolve(t.Context(), &securityfake.Request{HostName: "ADMIN.example.test"}); id != 0 || err != nil {
-				t.Fatalf("installation host = %d, %v", id, err)
+			scoped, release, err := tenants.EnterHost(t.Context(), &securityfake.Request{HostName: "ADMIN.example.test"})
+			if err != nil || kernelscope.From(scoped).Tenant != 0 {
+				t.Fatalf("installation host = %v", err)
 			}
+			release()
 		}
 	}
 }
