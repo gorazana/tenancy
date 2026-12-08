@@ -15,6 +15,7 @@ import (
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
+	"github.com/gorazana/core/kernel/errs"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/providers"
@@ -100,10 +101,12 @@ func restore() {
 
 // Seed creates the synthetic tenant featuretest.BrowserTenantHost through
 // tenancy's create use case (the one the landlord route calls), as System
-// with no operator (R59.8.2). The owner featuretest.BrowserOwnerEmail is
-// invited through security.accounts exactly as in production (R43); without
-// accounts, or with a provider that cannot invite, the tenant is still
-// created. A tenant already on the host is kept.
+// with no operator (R59.8.2), and gives it that host. The owner
+// featuretest.BrowserOwnerEmail is then invited through security.accounts
+// exactly as in production (R43), by the owner invitation the people tab
+// uses: the invitation link needs the tenant's host. Without accounts, or
+// with a provider that cannot invite, the tenant is still created. A tenant
+// already on the host is kept.
 func Seed(t *testing.T, app foundation.Application) {
 	t.Helper()
 	t.Cleanup(restore)
@@ -129,18 +132,24 @@ func Seed(t *testing.T, app foundation.Application) {
 	if err != nil {
 		t.Fatalf("tenancy browser seed: %v", err)
 	}
-	tenant, err := admin.Create(ctx, usecases.TenantInput{Name: TenantName, Slug: TenantSlug, OwnerName: OwnerName, OwnerEmail: featuretest.BrowserOwnerEmail})
+	tenant, err := admin.Create(ctx, usecases.TenantInput{Name: TenantName, Slug: TenantSlug})
 	if tenant == nil {
 		t.Fatalf("tenancy browser seed: create tenant: %v", err)
 	}
-	if err != nil {
-		if !errors.Is(err, usecases.ErrOwnerNotInvited) && !errors.Is(err, usecases.ErrPermissionsNotInstalled) {
-			t.Fatalf("tenancy browser seed: create tenant: %v", err)
-		}
-		t.Logf("tenancy browser seed: %v", err)
+	if err != nil && !errors.Is(err, usecases.ErrPermissionsNotInstalled) {
+		t.Fatalf("tenancy browser seed: create tenant: %v", err)
 	}
 	if err := manage.AddDomain(ctx, tenant.ID, featuretest.BrowserTenantHost); err != nil {
 		t.Fatalf("tenancy browser seed: add domain: %v", err)
+	}
+	// The invitation link names the tenant's host, so the owner is invited
+	// once the tenant has its domain, through the owner invitation that
+	// creation and the people tab use.
+	if _, err := admin.InviteOwner(ctx, tenant.ID, OwnerName, featuretest.BrowserOwnerEmail); err != nil {
+		if errs.KindOf(err) != errs.Unsupported && !errors.Is(err, usecases.ErrPermissionsNotInstalled) {
+			t.Fatalf("tenancy browser seed: invite owner: %v", err)
+		}
+		t.Logf("tenancy browser seed: invite owner: %v", err)
 	}
 }
 

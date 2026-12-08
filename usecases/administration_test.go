@@ -3,6 +3,7 @@ package usecases
 import (
 	"context"
 	"errors"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 	"testing"
@@ -161,5 +162,15 @@ func TestMetadataCanBeEditedWhileAssignedTierIsInactive(t *testing.T) {
 	}
 	if repo.writes != 1 || locks.held != 0 {
 		t.Fatalf("writes=%d locks=%d", repo.writes, locks.held)
+	}
+}
+
+// Without an owner invitation the provider cannot invite: InviteOwner is
+// errs.Unsupported and writes nothing.
+func TestInviteOwnerWithoutOwnerInvitationIsUnsupported(t *testing.T) {
+	repo := &tierAdministrationRepository{}
+	admin := NewAdministration(repo, nil, &administrationLocks{})
+	if _, err := admin.InviteOwner(context.Background(), 1, "Owner", "owner@example.test"); errs.KindOf(err) != errs.Unsupported || repo.writes != 0 {
+		t.Fatalf("InviteOwner without invitation = %v (writes %d)", err, repo.writes)
 	}
 }

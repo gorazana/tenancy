@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	corecontracts "github.com/gorazana/core/contracts"
 	coredomain "github.com/gorazana/core/domain"
+	"github.com/gorazana/core/kernel/errs"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/support/media"
 	"github.com/gorazana/tenancy/contracts"
@@ -35,6 +36,16 @@ type Administration struct {
 
 // SetOwners makes Create invite the owner named in its input.
 func (a *Administration) SetOwners(owners *OwnerInvitation) { a.owners = owners }
+
+// InviteOwner invites the owner of an existing tenant through the same
+// owner invitation Create uses (ADR-23 R43). Without one, the provider
+// cannot invite (errs.Unsupported).
+func (a *Administration) InviteOwner(ctx context.Context, id uint, name, email string) (kernelscope.ActorID, error) {
+	if a.owners == nil {
+		return 0, errs.New(errs.Unsupported, "tenancy.owner.invitations_unsupported", "tenancy.owner_invitation_unavailable")
+	}
+	return a.owners.Invite(ctx, id, name, email)
+}
 
 // SetProfiles enables tenant profiles and logos.
 func (a *Administration) SetProfiles(profiles contracts.ProfileRepository, logos contracts.LogoFiles) {

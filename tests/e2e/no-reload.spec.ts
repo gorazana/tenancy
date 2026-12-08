@@ -2,7 +2,7 @@ import { test, expect, visit, expectNoDocumentLoad, unique } from '@tests/e2e/fi
 
 // UX1: saving the organisation profile and working through the landlord
 // directory and tiers are Inertia visits; none loads a whole new document.
-test('Organisation profile saves without loading a new document', async ({ tenant }) => {
+test('Organisation profile saves without loading a new document @actor', async ({ tenant }) => {
   await visit(tenant, '/settings/profile')
   const motto = unique('Motto')
   const field = tenant.getByRole('textbox', { name: /^Motto/ })
@@ -16,7 +16,7 @@ test('Organisation profile saves without loading a new document', async ({ tenan
   await expect(field).toHaveValue(motto)
 })
 
-test('Landlord directory search, row menus, tabs and tiers open without loading a new document', async ({ landlord }) => {
+test('Landlord directory search, row menus, tabs and tiers open without loading a new document @actor', async ({ landlord }) => {
   test.setTimeout(90_000)
   await visit(landlord, '/admin/tenants')
   const identity = landlord.locator('main table a.ui-identity').first()

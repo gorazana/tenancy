@@ -31,7 +31,10 @@ jobs:
       GOWORK: 'off'
       GOTOOLCHAIN: local
       GOMAXPROCS: '2'
-      GOFLAGS: '-p=2'
+      # The Defender profile compiles the _testbench suites with Defender's
+      # accounttest (ADR-23 R59.4 case 2); the alternative-provider app has
+      # no Defender dependency, so that support sits behind this build tag.
+      GOFLAGS: ${{ matrix.provider == 'defender' && '-p=2 -tags=testbench_defender' || '-p=2' }}
       TESTBENCH_APP: .testbench/app
       APP_ENV: testing
       FAKEAUTH_TEST_ONLY: ${{ matrix.provider == 'fakeauth' && '1' || '0' }}
@@ -56,7 +59,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/defender
-          ref: a13e088ba8b5f101d31c00c4c114cd73df698b02
+          ref: dbfca843eebc5554aef7ee737e4defb86b09f4dc
           path: defender
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false

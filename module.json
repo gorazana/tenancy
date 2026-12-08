@@ -137,6 +137,10 @@
       "range": "^1"
     },
     {
+      "capability": "tenancy.manager",
+      "range": "^1"
+    },
+    {
       "capability": "tenancy.repository",
       "range": "^1"
     },

@@ -22,7 +22,9 @@ import (
 	"testing"
 
 	"app/tests/packages/tenancy/feature/fixture"
+	"github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/facades"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 )
 
 // Goravel caches process-global services. A subprocess gives this independent
@@ -64,6 +66,8 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	}
 	app := fixture.Boot(t)
 	fixture.InstallLocalisation(t, app)
+	// Owner invitations reach the owner through captured mail (ADR-23 R59.4).
+	fixture.CaptureMail(app)
 	if err := app.MakeArtisan().Call("migrate"); err != nil {
 		t.Fatal(err)
 	}
@@ -234,8 +238,8 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	if !strings.HasPrefix(tenantPageProps(t, page(path))["logo_url"].(string), path+"/logo?v=") {
 		t.Fatal("the record hero did not show the uploaded logo")
 	}
-	// W4-AUTH: the tenant host's sign-in page names its tenant and shows the
-	// logo, served on that host only; central sign-in names no tenant.
+	// W4-AUTH: the tenant host's sign-in page names its tenant; the logo is
+	// served on that host only; central sign-in names no tenant.
 	guest := &apiClient{t: t, router: app.MakeRoute(), cookies: map[string]*http.Cookie{}}
 	hostTenant := func(host string) map[string]any {
 		t.Helper()
@@ -254,7 +258,9 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	logoURL := strings.Replace(tenantPageProps(t, page(path))["logo_url"].(string), path+"/logo", "/tenant-logo", 1)
 	if !synthetic {
 		identity := hostTenant("tenant-ui.example.test")
-		if identity["name"] != "Renamed tenant" || identity["logoUrl"] != logoURL {
+		// ADR-23 R60.6: host_tenant is exactly {name} in v0.9.0; the logo
+		// returns to the sign-in page with step 20's brand settings.
+		if identity["name"] != "Renamed tenant" || len(identity) != 1 {
 			t.Fatalf("tenant sign-in identity = %v", identity)
 		}
 	}
@@ -280,80 +286,56 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	client.landlordBrowser("GET", path+"/logo", "localhost", nil, 404)
 	guest.landlordBrowser("GET", "/tenant-logo", "tenant-ui.example.test", nil, 404)
 	if !synthetic {
-		if identity := hostTenant("tenant-ui.example.test"); identity["name"] != "Renamed tenant" || identity["logoUrl"] != nil {
+		if identity := hostTenant("tenant-ui.example.test"); identity["name"] != "Renamed tenant" || len(identity) != 1 {
 			t.Fatalf("tenant sign-in kept a removed logo: %v", identity)
 		}
 	}
-	// PWD-01: owner validation keeps only name/email; the operator never
-	// chooses the owner's password (one sent anyway is ignored). The real
-	// routed provisioning call creates a separate tenant account with a
-	// generated temporary password, shown once on the people tab.
+	// PWD-01, ADR-23 R43: the operator invites the owner by name and email
+	// through security.Accounts and never chooses or sees the owner's
+	// password (one sent anyway is ignored and never flashed). The owner
+	// chooses it when accepting the invitation on the tenant host.
 	people := path + "?tab=people"
-	post(path+"/owner", url.Values{"owner_name": {"Tenant owner"}, "owner_email": {"not-an-address"}, "owner_password": {"Owner-never-flash-123!"}, "owner_password_confirmation": {"mismatch"}})
+	invitation := path + "/owner/invitation"
+	if props := tenantPageProps(t, page(people)); props["can"].(map[string]any)["provision_owner"] != true || props["owner_invitation_ready"] != true {
+		t.Fatalf("the people tab does not offer the owner invitation: %v %v", props["can"], props["owner_invitation_ready"])
+	}
+	post(invitation, url.Values{"owner_name": {"Tenant owner"}, "owner_email": {"not-an-address"}, "owner_password": {"Owner-never-flash-123!"}, "owner_password_confirmation": {"mismatch"}})
 	ownerForm := page(people)
 	ownerErrors := tenantPageProps(t, ownerForm)["errors"].(map[string]any)
 	if !strings.Contains(ownerForm, "not-an-address") || ownerErrors["owner_email"] == nil || ownerErrors["owner_password_confirmation"] != nil || strings.Contains(ownerForm, "Owner-never-flash-123!") {
 		t.Fatal("owner form did not retain only safe values and inline errors")
 	}
-	if props := tenantPageProps(t, ownerForm); props["owner"] != nil || props["one_time_reveal"] != nil || props["can"].(map[string]any)["provision_owner"] != true {
-		t.Fatalf("a tenant without an owner = %v %v", props["owner"], props["one_time_reveal"])
+	post(invitation, url.Values{"owner_name": {"Tenant owner"}, "owner_email": {"owner@example.test"}, "owner_password": {"Operator-chosen-123!"}, "owner_password_confirmation": {"Operator-chosen-123!"}})
+	invited := page(people)
+	if notice, _ := tenantPageProps(t, invited)["notice"].(map[string]any); notice["message"] != "Invitation requested." || strings.Contains(invited, "Operator-chosen-123!") {
+		t.Fatalf("native owner invitation route did not invite the owner: %v", notice)
 	}
-	post(path+"/owner", url.Values{"owner_name": {"Tenant owner"}, "owner_email": {"owner@example.test"}, "owner_password": {"Operator-chosen-123!"}, "owner_password_confirmation": {"Operator-chosen-123!"}})
-	created := page(people)
-	createdProps := tenantPageProps(t, created)
-	reveal, _ := createdProps["one_time_reveal"].(map[string]any)
-	temporary, _ := reveal["value"].(string)
-	owner, _ := createdProps["owner"].(map[string]any)
-	if !renderedNotice(createdProps, "The ", " owner account was created with a temporary password.") || temporary == "" || (!synthetic && len(temporary) != 16) || reveal["email"] != "owner@example.test" || owner["password_change_required"] != true {
-		t.Fatalf("native owner route did not provision owner: %v %v", reveal, owner)
+	accounts, err := facades.Resolve[security.Accounts](security.AccountsBinding)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if again := tenantPageProps(t, page(people)); again["one_time_reveal"] != nil || again["owner"] == nil {
-		t.Fatal("the temporary password was shown twice")
+	tenantScope, release := fixture.Enter(t, kernelscope.TenantID(id))
+	owner, found, err := accounts.ByEmail(tenantScope, "owner@example.test")
+	release()
+	// An invited, not yet accepted account holds nothing (ADR-23 R59.7.1).
+	if err != nil || !found || owner.ID == 0 || owner.Active || owner.Name != "Tenant owner" {
+		t.Fatalf("the tenant's owner invitation = %+v %v %v", owner, found, err)
 	}
-	// The owner signs in on the tenant host with the temporary password and
-	// is held on the change page until they choose their own.
-	ownerBrowser := &apiClient{t: t, router: app.MakeRoute(), cookies: map[string]*http.Cookie{}}
 	tenantHost := "tenant-ui.example.test"
-	t.Run("DefenderOwnerPasswordChange", func(t *testing.T) {
+	t.Run("DefenderOwnerAcceptsInvitation", func(t *testing.T) {
 		if synthetic {
-			t.Skip("Defender's password authentication is tested only with the access module installed")
+			t.Skip("Defender's invitation acceptance and password sign-in are tested only with the access module installed")
 		}
-		ownerBrowser.request("GET", "/login", tenantHost, nil, 200)
-		ownerBrowser.request("POST", "/api/login", tenantHost, map[string]any{"email": "owner@example.test", "password": "Operator-chosen-123!"}, 401)
-		ownerBrowser.request("POST", "/api/login", tenantHost, map[string]any{"email": "owner@example.test", "password": temporary}, 200)
-		if held := string(ownerBrowser.request("GET", "/api/me", tenantHost, nil, 403)); !strings.Contains(held, "password_change_required") {
-			t.Fatalf("held JSON = %s", held)
-		}
-		if _, header := ownerBrowser.landlordBrowser("GET", "/dashboard", tenantHost, nil, 303); header.Get("Location") != "/password/change" {
-			t.Fatalf("held page went to %q", header.Get("Location"))
-		}
-		ownerBrowser.landlordBrowser("GET", "/password/change", tenantHost, nil, 200)
-		ownerBrowser.request("POST", "/api/password/change", tenantHost, map[string]any{"password": temporary, "password_confirmation": temporary}, 422)
-		ownerBrowser.request("POST", "/api/password/change", tenantHost, map[string]any{"password": "Owner-chosen-456!", "password_confirmation": "Owner-chosen-456!"}, 200)
-		ownerBrowser.request("GET", "/api/me", tenantHost, nil, 200)
-		if props := tenantPageProps(t, page(people)); props["owner"].(map[string]any)["password_change_required"] != false {
-			t.Fatal("the owner is still marked to change their password")
-		}
-	})
-	// Lost password: the operator resets it. The owner is signed out
-	// everywhere, the new temporary password is shown once, and the owner is
-	// held again at next sign-in.
-	post(path+"/owner/password", url.Values{})
-	resetProps := tenantPageProps(t, page(people))
-	resetReveal, _ := resetProps["one_time_reveal"].(map[string]any)
-	resetTemporary, _ := resetReveal["value"].(string)
-	if resetTemporary == "" || (!synthetic && len(resetTemporary) != 16) || resetTemporary == temporary || resetProps["owner"].(map[string]any)["password_change_required"] != true {
-		t.Fatalf("owner reset = %v", resetReveal)
-	}
-	t.Run("DefenderOwnerSessionRevocation", func(t *testing.T) {
-		if synthetic {
-			t.Skip("Defender's session revocation is tested only with the access module installed")
-		}
-		ownerBrowser.request("GET", "/api/me", tenantHost, nil, 401)
-		ownerBrowser.request("GET", "/login", tenantHost, nil, 200)
-		ownerBrowser.request("POST", "/api/login", tenantHost, map[string]any{"email": "owner@example.test", "password": resetTemporary}, 200)
-		ownerBrowser.request("GET", "/api/me", tenantHost, nil, 403)
-		// The landlord operator's own account is never held by a tenant flag.
+		// The password the operator sent never signs the owner in.
+		refused := featuretest.New(t, app.MakeRoute(), tenantHost)
+		refused.Status("GET", "/login", "text/html")
+		refused.JSON("POST", "/api/login", map[string]any{"email": "owner@example.test", "password": "Operator-chosen-123!"}, 401)
+		ownerBrowser := fixture.Accept(t, app, tenantHost, "owner@example.test", "Owner-chosen-456!")
+		ownerBrowser.JSON("GET", "/api/me", nil, 200)
+		ownerBrowser.Host = "localhost"
+		ownerBrowser.Send("GET", "/api/me", nil, "", "application/json", 401)
+		refused.JSON("POST", "/api/login", map[string]any{"email": "owner@example.test", "password": "Operator-chosen-123!"}, 401)
+		// The landlord operator's own session is untouched.
 		client.request("GET", "/api/me", "localhost", nil, 200)
 	})
 	pool, err := facades.Orm().DB()

@@ -1,6 +1,6 @@
 import { test, expect, visit } from '@tests/e2e/fixtures'
 
-test('Tiers and plans: one area that links to what each tier includes and costs', async ({ landlord }) => {
+test('Tiers and plans: one area that links to what each tier includes and costs @actor', async ({ landlord }) => {
   const tiers = await visit(landlord, '/admin/tiers', /^Tiers and plans/)
   await expect(tiers.getByRole('heading', { level: 1, name: 'Tiers and plans' })).toBeVisible()
   await expect(tiers.getByRole('link', { name: 'Prices', exact: true })).toHaveAttribute('href', '/admin/billing/plans')

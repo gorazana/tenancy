@@ -1,7 +1,6 @@
 package identity_test
 
 import (
-	"context"
 	"fmt"
 	"testing"
 
@@ -32,7 +31,7 @@ func TestAlternativeProviderTenantMembershipAndRealmIsolation(t *testing.T) {
 			t.Fatalf("alternative provider unexpectedly created authentication table %q", table)
 		}
 	}
-	router, _ := fixture.LandlordRoute(t, app, featuretest.BrowserLandlordEmail)
+	router, _ := fixture.LandlordRoute(t, app, fixture.OperatorEmail)
 	landlord := featuretest.New(t, router, "localhost")
 	landlord.JSON("GET", "/api/admin/tenants", nil, 200)
 	create := func(name, slug, host string) uint {
@@ -62,29 +61,38 @@ func TestAlternativeProviderTenantMembershipAndRealmIsolation(t *testing.T) {
 	if member, err := repository.IsMember(t.Context(), first, 42); err != nil || member {
 		t.Fatalf("inactive account retained membership effect: %v, %v", member, err)
 	}
-	identity.DeleteLandlord(42)
+	// The synthetic provider has no deletion since core v0.9.0: its
+	// deactivation through the provider is the account losing its effect.
+	if err := identity.Deactivate(kernelscope.WithTenant(t.Context(), 0), 42); err != nil {
+		t.Fatal(err)
+	}
 	if tenants, err := repository.ListForUser(t.Context(), 42); err != nil || len(tenants) != 0 {
-		t.Fatalf("deleted account retained membership list: %v, %v", tenants, err)
+		t.Fatalf("deactivated account retained membership list: %v, %v", tenants, err)
 	}
 	admin, ok := repository.(contracts.AdministrationRepository)
 	if !ok {
 		t.Fatal("administration repository missing")
 	}
 	details, err := admin.TenantDetails(t.Context(), first)
-	if err != nil || len(details.Operators) != 1 || details.Operators[0].UserID != 41 {
-		t.Fatalf("deleted operator appeared in administration: %+v, %v", details.Operators, err)
+	// Administration lists suspended operators and omits deleted accounts
+	// (deletion, which the synthetic provider cannot simulate since core
+	// v0.9.0, is covered by TestTenantDetailsBatchesProviderAccountsAndPreservesOrder).
+	if err != nil || len(details.Operators) != 2 || details.Operators[0].UserID != 41 || details.Operators[1].UserID != 42 {
+		t.Fatalf("administration operators: %+v, %v", details.Operators, err)
 	}
 	accounts, err := facades.Resolve[security.Accounts](security.AccountsBinding)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []uint{first, second} {
-		tenant, err := repository.Get(t.Context(), id)
-		if err != nil {
-			t.Fatal(err)
+		ctx, release := fixture.Enter(t, kernelscope.TenantID(id))
+		owner, err := accounts.Invite(ctx, security.Invitation{Name: "Synthetic owner", Email: fmt.Sprintf("owner-%d@example.test", id), Owner: true})
+		if err == nil {
+			// An invited account holds nothing until accepted (ADR-23 R59.7.1).
+			err = identity.Accept(ctx, owner)
 		}
-		ctx := contracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(id)), tenant.Connection)
-		if _, err := accounts.Invite(ctx, security.Invitation{Name: "Synthetic owner", Email: fmt.Sprintf("owner-%d@example.test", id), Owner: true}); err != nil {
+		release()
+		if err != nil {
 			t.Fatal(err)
 		}
 	}

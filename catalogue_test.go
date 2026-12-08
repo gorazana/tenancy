@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/goravel/framework/contracts/binding"
 	"github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/module/manifest"
 )
@@ -45,5 +46,32 @@ func TestPublishedManifestDeclaresOptionalSecurityCapabilities(t *testing.T) {
 	wantTables := []string{"tenants", "tenant_domains", "tenant_landlord_access", "tenant_database_claims", "tenant_tiers", "tenant_profiles", "tenant_databases", "tenant_tier_servers", "tenant_restore_claims"}
 	if !slices.Equal(metadata.Storage.Installation, wantTables) || len(metadata.Storage.Scoped) != 0 {
 		t.Fatalf("manifest changed tenancy's installation table ownership: %+v", metadata.Storage)
+	}
+}
+
+// Core's provider plan refuses a provider that depends on a capability its
+// own module provides unless the manifest also requires it
+// (core.capability.undeclared, reason not_in_requires).
+func TestProvidersDependOnlyOnRequiredOwnCapabilities(t *testing.T) {
+	metadata := Module().Manifest()
+	provided := make(map[string]bool, len(metadata.Provides))
+	for _, provision := range metadata.Provides {
+		provided[provision.Capability] = true
+	}
+	required := make(map[string]bool, len(metadata.Requires))
+	for _, requirement := range metadata.Requires {
+		required[requirement.Capability] = true
+	}
+	for _, provider := range Module().Providers() {
+		related, ok := provider.(interface{ Relationship() binding.Relationship })
+		if !ok {
+			continue
+		}
+		relationship := related.Relationship()
+		for _, dependency := range relationship.Dependencies {
+			if provided[dependency] && !slices.Contains(relationship.Bindings, dependency) && !required[dependency] {
+				t.Errorf("%T depends on %s, which module.json provides but does not require", provider, dependency)
+			}
+		}
 	}
 }
