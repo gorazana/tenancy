@@ -197,6 +197,8 @@ github.com/gorazana/core v0.8.3-0.20261208185715-36ec68f35e10 h1:+9schZLRyRsNnEM
 github.com/gorazana/core v0.8.3-0.20261208185715-36ec68f35e10/go.mod h1:BfpDtXcPP2mI9TOh6LGnkkH3oUGy4gMlUWaj+k4C0I4=
 github.com/gorazana/core v0.8.3-0.20261208192041-24e6d06bde3d h1:nm6bYiYy5pQZEzrFdpxU4wPEyVipQY3FKhEdB8z+u4g=
 github.com/gorazana/core v0.8.3-0.20261208192041-24e6d06bde3d/go.mod h1:BfpDtXcPP2mI9TOh6LGnkkH3oUGy4gMlUWaj+k4C0I4=
+github.com/gorazana/core v0.8.3-0.20261208200501-0d02cde0bf09 h1:sXexWMDe3Kw5Z5AdgkvLNCrr8/tjuMnvxmwZa/rTus8=
+github.com/gorazana/core v0.8.3-0.20261208200501-0d02cde0bf09/go.mod h1:BfpDtXcPP2mI9TOh6LGnkkH3oUGy4gMlUWaj+k4C0I4=
 github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 h1:/Tnpcb2E0Pz/tN9s3bfEY2Q8ePCEX9iuS+cneUwncnw=
 github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0/go.mod h1:zOBXOsUaBSjKgmH4OGzV1esUpR3oUSCPYVd2cUBjKYY=
 github.com/jackc/pgpassfile v1.0.0 h1:/6Hmqy13Ss2zCq62VdNG8tM1wchn8zjSGOBJ6icpsIM=
