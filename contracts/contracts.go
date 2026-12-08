@@ -158,9 +158,11 @@ type Repository interface {
 
 type Storage interface {
 	SharedConnection() string
-	// Identity reads the persistent storage token initialized by Migrate.
+	// Identity reads the persistent storage token initialized by Prepare.
 	Identity(context.Context, string) (string, error)
-	Migrate(context.Context, string) error
+	// Prepare makes a store ready before it is used: its identity, core's
+	// scoped migrations (database.MigrateScoped) and the table inventory.
+	Prepare(context.Context, string) error
 	ValidateTransfer(context.Context, string, string) error
 	Empty(context.Context, string, uint) (bool, error)
 	// Copy returns success only after validating that all registered tenant data

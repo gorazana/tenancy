@@ -71,7 +71,7 @@ func (a *Manage) Create(ctx context.Context, name, slug string, ownerID uint) (*
 		return nil, err
 	}
 	connection := a.storage.SharedConnection()
-	if err = a.storage.Migrate(ctx, connection); err != nil {
+	if err = a.storage.Prepare(ctx, connection); err != nil {
 		return nil, err
 	}
 	tenant, err := a.tenants.Create(ctx, name, slug, connection, ownerID)

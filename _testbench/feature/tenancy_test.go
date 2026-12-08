@@ -18,6 +18,8 @@ import (
 	"github.com/goravel/framework/contracts/route"
 	sqlitefacades "github.com/goravel/sqlite/facades"
 	corecontracts "github.com/gorazana/core/contracts"
+	coretenancy "github.com/gorazana/core/contracts/tenancy"
+	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
 	kernelscope "github.com/gorazana/core/kernel/scope"
@@ -115,8 +117,8 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 	if !featuretest.ModuleInstalled(app, "access") {
 		t.Skip("this integration exercises Defender's login cookies, password persistence and member schema; provider-independent Tenancy features run separately")
 	}
-	if _, err := facades.Resolve[corecontracts.TenantDatabaseProvider](corecontracts.TenantDatabaseProviderBinding); err != nil {
-		t.Fatalf("shared tenant database contract is not registered: %v", err)
+	if _, err := facades.Resolve[coretenancy.Stores](coretenancy.StoresBinding); err != nil {
+		t.Fatalf("tenancy.stores is not registered: %v", err)
 	}
 	if err := app.MakeArtisan().Call("migrate"); err != nil {
 		t.Fatal(err)
@@ -280,7 +282,7 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 		}
 		defer release()
 		ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(resolved.ID)), resolved.Connection)
-		store, err := facades.TenantDB(ctx)
+		store, err := coredatabase.Scoped(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

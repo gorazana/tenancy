@@ -111,7 +111,7 @@ func (*transferStore) SharedConnection() string { return "shared" }
 func (*transferStore) Identity(_ context.Context, connection string) (string, error) {
 	return "physical-" + connection, nil
 }
-func (s *transferStore) Migrate(ctx context.Context, _ string) error {
+func (s *transferStore) Prepare(ctx context.Context, _ string) error {
 	s.contextOK = ctx.Value(transferLockKey{}) == true && scope.From(ctx).Actor.ID == 41 && scope.From(ctx).Tenant == 0 && coredatabase.FailuresFrom(ctx) == nil
 	return ctx.Err()
 }

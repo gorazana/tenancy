@@ -17,19 +17,11 @@
       "version": "1.0"
     },
     {
-      "capability": "tenancy.database",
-      "version": "1.0"
-    },
-    {
       "capability": "tenancy.databases",
       "version": "1.0"
     },
     {
       "capability": "tenancy.directory",
-      "version": "1.0"
-    },
-    {
-      "capability": "tenancy.identities",
       "version": "1.0"
     },
     {
@@ -53,19 +45,15 @@
       "version": "1.0"
     },
     {
-      "capability": "tenancy.purges",
-      "version": "1.0"
-    },
-    {
-      "capability": "tenancy.operations",
-      "version": "1.0"
-    },
-    {
       "capability": "tenancy.permissions",
       "version": "1.0"
     },
     {
       "capability": "tenancy.platform_site",
+      "version": "1.0"
+    },
+    {
+      "capability": "tenancy.purges",
       "version": "1.0"
     },
     {
@@ -90,6 +78,14 @@
     },
     {
       "capability": "tenancy.storage",
+      "version": "1.0"
+    },
+    {
+      "capability": "tenancy.stores",
+      "version": "1.0"
+    },
+    {
+      "capability": "tenancy.tenants",
       "version": "1.0"
     },
     {

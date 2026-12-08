@@ -166,9 +166,14 @@ may not own any SQL account table. Custom repository construction supplies
 
 ### Host resolution and sign-in
 
-The global `Domains` middleware runs before the session starts. It resolves
-the exact request host to a tenant, rechecks domain ownership after taking the
-operation lock and holds a shared tenant operation lock through the handler.
+Core's `core.tenant` pipeline stage runs before the session starts (ADR-23
+R40). It asks Tenancy's `tenancy.tenants` port: `Resolve` maps the exact
+request host to a tenant (0 for a landlord host), and `Enter` checks the
+tenant's status, tier, licence and storage state under its operation lock,
+selects its store and holds a shared tenant operation lock through the
+handler. Refusals answer by error kind: unknown host 404, suspended tenant or
+one outside its licence 403 (recorded as `tenancy.resolution.failed`), moving
+or restoring tenant, lock pool or store outage 503 with `Retry-After`.
 
 - Forwarded host headers are never used to select a tenant.
 - Unknown hosts never fall back to central login or to another tenant.
@@ -327,10 +332,16 @@ host (even one with a database of the same name).
 
 ### Tenant migrations
 
-Creating or moving a tenant applies the registered tenant migrations to its
-database. The Database tab shows "Up to date" or the number of waiting
-updates (for example after a deploy adds tenant tables). Apply them there for
-one tenant, or with `tenant:migrate` for all.
+Core runs scoped migrations (ADR-23 R48): `migrate:scoped` (also run by
+`modules:apply`) walks every tenant's store and applies each store's missing
+migrations once, recording them in the store's `core_scoped_migrations`
+table. Tenancy calls core's `database.MigrateScoped` itself for a store
+before it uses it: a new tenant's store, a transfer target and a restore
+target (`Storage.Prepare`, which also bootstraps the store's identity, adopts
+retained data-only copies and verifies the table inventory). The Database tab
+shows "Up to date" or the number of waiting updates (for example after a
+deploy adds tenant tables). Apply them there for one tenant, or with
+`tenant:migrate --all` (or core's `migrate:scoped`) for all.
 
 - Landlord migrations are native Goravel migrations in
   `database/migrations/landlord/` (`Signature`, `Up`, `Down`), registered with
@@ -341,15 +352,19 @@ one tenant, or with `tenant:migrate` for all.
   These signatures target a fresh schema: reset a development database that
   predates the current module names.
 - Tenant tables are declared in `storage.scoped`, with migrations registered through `database.ScopedMigrations` and run by
-  `tenant:migrate`. Tenancy itself declares no tenant tables. The tenant
+  core's runner. Tenancy itself declares no tenant tables. The tenant
   registry combines the tables of every active module (provider-owned tenant tables,
   workspace preferences, settings and so on) in dependency order. Only
   modules activated in `bootstrap/modules.go` take part; there is no
   autodiscovery.
 - Each tenant migration receives its target schema explicitly, so an isolated
   tenant migration never changes the global landlord connection.
-- History is tracked per physical store. A shared database is migrated once,
-  not once per tenant. Isolated stores receive the same registry.
+- History is tracked per physical store in core's `core_scoped_migrations`
+  (a store-level table without `tenant_id`, never carried as tenant data).
+  A shared database is migrated once, not once per tenant. Isolated stores
+  receive the same registry. Tenancy's former `tenant_migrations` history is
+  dropped by its scoped migration `20261208000000_drop_tenant_migrations`;
+  core's first run re-runs every re-runnable `Up`.
 - `tenant:migrate --landlord` runs ordinary landlord migrations. Tenant
   migrations never replay landlord auth tables inside isolated databases.
 - Migrating one tenant excludes that tenant's active operations. Schema
@@ -505,7 +520,7 @@ table in the same database as the shared store cannot be reached.
   acknowledged. The engine is read from the profile's `diagnostic_driver`.
 - Afterwards each unprotected store is checked under its migration lock:
   when none of the module's tables holds a row of any organisation, they are
-  dropped together with their `tenant_migrations` rows and data-only copy
+  dropped together with their `core_scoped_migrations` rows and data-only copy
   records. Otherwise nothing is dropped there, so a shared table goes only
   after its last organisation.
 
@@ -617,7 +632,7 @@ public site.
   in the directory and on its record (no lifecycle tab or archive action) and
   is left out of the Home tenant totals.
 - Storage moves stay available. The purpose never changes. Jobs
-  (`TenantOperations.Tenants`) still include it.
+  (`tenancy.Tenants.After`) still include it.
 
 ### Workspace tenant switcher
 
@@ -968,12 +983,12 @@ SEARCH_CONCURRENCY=4   # previous search parallelism
   deadline, never a request's context. A name with no recorded database is
   remembered as unknown for `tenancy.resolver.miss_ttl` seconds
   (`TENANT_RESOLVER_MISS_TTL`, default 5, at most 1024 names). A landlord error is never remembered and answers 503.
-- **Unknown tenant hosts** are remembered by `Resolve.EnterHost` for
+- **Unknown tenant hosts** are remembered by `Tenants.Resolve` for
   `tenancy.resolver.host_miss_ttl` seconds (`TENANT_HOST_MISS_TTL`, default 5,
   at most 4096 hosts), so a repeated
   unknown host costs no query. Only "not found" is remembered: never a
-  landlord error (503), a busy tenant or a found tenant. The recheck under the
-  tenant lock always reads the landlord.
+  landlord error (503) or a found tenant. `Tenants.Enter` always reads the
+  tenant again under its lock.
 - **Invalidation.** `Manage.AddDomain` drops the host (whatever the outcome);
   registering a database profile, and `forget`, drop the name. A lookup that
   started before such a drop never stores its miss (generation counter).
@@ -984,18 +999,18 @@ SEARCH_CONCURRENCY=4   # previous search parallelism
 - A full cache sweeps expired entries at most once per second and otherwise
   does not store the new miss, so a flood of random hosts never scans the
   cache on every request.
-- Within one request or job attempt, `facades.TenantDB(ctx)` resolves the
-  tenant's connection once (core request memo, keyed by tenant and
-  connection).
+- Within one request or job attempt, core's `database.Scoped(ctx)` locates
+  the tenant's store once (core request memo `core.scoped_db`); selecting
+  another store (`contracts.WithStore`) gives the operation a fresh memo.
 
 ## Routes
 
 Web routes are registered by `routes/web.go::Web()` and API routes by
 `routes/api.go::Api()`. The descriptor hands both to the provider, and
 core/module installs them once from `WithRouting`. Add `routes/grpc.go::Grpc()`
-only for real gRPC services; Tenancy has none. The `Domains` middleware is
-exported through the descriptor and `core/http/pipeline.Install` places it
-before session, CSRF and provider identity checks. There are no `/tenant` or
+only for real gRPC services; Tenancy has none. Core's `core.tenant` stage
+resolves and enters the tenant before session, CSRF and identity checks.
+There are no `/tenant` or
 `/tenants` browser aliases: domains select the tenant, and route IDs only
 identify tenants inside authorised landlord management.
 
@@ -1209,8 +1224,14 @@ tests; its live PostgreSQL behavior has not yet been verified against a server.
 
 ## Configuration
 
+Tenancy reads its own `TENANT_*` environment variables (they left core's
+generated `.env.example` with step 15, ADR-23 R60.11; add the ones you need
+to the application's `.env`).
+
 | Env var | Config key | Default | Meaning |
 | --- | --- | --- | --- |
+| `TENANT_ORGANISATION_MODE` | `tenancy.organisation_mode` | `multi` | `multi`, or `single` for one organisation (selected by `tenant:create` and kept in `storage/framework/tenancy/default-organisation`) |
+| `TENANT_DEFAULT_NAME`, `TENANT_DEFAULT_HOST`, `TENANT_DEFAULT_OWNER_EMAIL` | `tenancy.default_*` | empty | The one organisation `tenant:create` provisions in single mode |
 | `TENANT_SHARED_CONNECTION` | `tenancy.shared_connection` | `database.default` | Connection for shared tenant storage |
 | `TENANT_LANDLORD_DOMAINS` | `tenancy.landlord_domains` | empty | Extra landlord hosts, comma-separated |
 | `APP_HOST`, `APP_URL`, `http.host` | `tenancy.landlord_domains` | | Also recognised as landlord hosts, with `localhost`, `127.0.0.1` and `::1` |
@@ -1230,7 +1251,19 @@ tests; its live PostgreSQL behavior has not yet been verified against a server.
 | `TENANT_LOGO_DISK` | `tenancy.logo_disk` | `local` | Storage disk for tenant logos |
 
 Pool, lock and PgBouncer details are in
-[Connection budget](#connection-budget-perf-f1).
+[Connection budget](#connection-budget-perf-f1). The landlord connection's
+pool comes from `DB_MAX_IDLE_CONNS`, `DB_MAX_OPEN_CONNS`,
+`DB_CONN_MAX_IDLE_TIME` and `DB_CONN_MAX_LIFETIME`; an application with
+Tenancy builds `database.pool` with Tenancy's helper (it left core with step
+15):
+
+```go
+"pool": tenancyconfig.LandlordPool(func(key string, def any) any { return config.Env(key, def) }),
+```
+
+Browser tests set these values through `testing/browsertest.Configure`
+(isolated directories in the run's temporary root, the fixture's connection,
+multi-organisation mode, `127.0.0.1` and `localhost` as landlord hosts).
 
 ## Extending
 
@@ -1294,56 +1327,71 @@ Rules:
 
 ### Read and write tenant data
 
-Repositories reach tenant data only through core `facades.TenantDB(ctx)`. It
-asks Tenancy's `TenantDatabaseProvider` (the storage manager, bound by
-`TenancyProvider`) for the scope's connection, registering an isolated
-tenant's connection at runtime, and opens Goravel's ORM on it with the request
-context. Tenant entities embed `coredatabase.TenantColumn`, whose global scope
-limits every model query, update and delete to the tenant in scope;
-`Create`/`Save` refuse rows stamped for another tenant.
+Repositories reach tenant data only through core `database.Scoped(ctx)`
+(ADR-23 R47). It asks Tenancy's `tenancy.stores` port (`Stores.Locate`) for
+the store of the tenant in scope: the connection, registered at runtime for an
+isolated tenant, and its prefix. Tenant entities embed `database.Owned`,
+whose global scope limits every model query, update and delete to the tenant
+in scope; `Create`/`Save` refuse rows stamped for another tenant
+(`core.database.tenant_mismatch`).
 
+- `Stores.Locate` answers outside `Enter` too, for every existing tenant
+  (suspended and archived included); an unknown tenant is `NotFound`, a moving
+  or restoring one `Unavailable`. Inside an operation that selected the
+  tenant's store (`Enter`, a transfer or a restore) it answers that store.
 - Never import Tenancy's concrete manager.
 - Keep handles inside their operation; never cache them in singletons.
 - Never build a scope from an untrusted tenant ID or connection parameter.
-- See `catalogue/records/directory/database` for the reference pattern.
 
 ### Run tenant work in a job or command
 
-HTTP middleware already holds the tenant lock for tenant hosts. Jobs and
-commands use the core `TenantOperations` port (binding `tenancy.operations`)
-and keep its release function until their last tenant query, writes
-included:
+Core's `core.tenant` stage already holds the tenant lock for tenant hosts.
+Jobs and commands use core's `tenancy.Tenants` port (binding
+`tenancy.tenants`) and keep its release function until their last tenant
+query, writes included:
 
 ```go
-ops, err := facades.Resolve[corecontracts.TenantOperations](corecontracts.TenantOperationsBinding)
+tenants, err := facades.Resolve[tenancy.Tenants](tenancy.TenantsBinding)
 if err != nil {
 	return err
 }
-scoped, release, err := ops.EnterTenant(ctx, tenantID)
+scoped, release, err := tenants.Enter(ctx, id)
 if err != nil {
-	return err // corecontracts.ErrTenantUnavailable when suspended, unlicensed or moving
+	return err // NotFound, Forbidden (suspended, unlicensed), Unavailable (moving)
 }
 defer release()
-// Pass scoped to repositories; they call facades.TenantDB(scoped).
+// Pass scoped to repositories; they call database.Scoped(scoped).
 ```
+
+`Tenants.After(ctx, after, limit)` pages the ids of tenants that are not
+archived. `Tenants.Single(ctx)` is `(0, false, nil)` in a multi-organisation
+deployment; in a single-organisation deployment it is the organisation's id,
+or `Unavailable` `tenancy.single.unavailable` until `tenant:create`
+provisioned it, and then the same id for the life of the process.
 
 ### Other ports Tenancy provides
 
-Every core port Tenancy binds. Resolve them with `facades.Resolve` and the
-binding constant from `core/contracts`; never import Tenancy.
+Every port Tenancy binds. Resolve them with `facades.Resolve`; never import
+Tenancy's implementation. The ports of `github.com/gorazana/tenancy/contracts`
+moved there from core with step 15 (ADR-23 R49); a consumer may declare its
+own interface for the methods it calls.
 
-| Port (`core/contracts`) | Binding | Use |
+| Port | Binding | Use |
 | --- | --- | --- |
-| `TenantOperations` | `tenancy.operations` | Enter a tenant scope from jobs and commands; list tenants |
-| `TenantDatabaseProvider` | `tenancy.database` | The storage manager behind `facades.TenantDB(ctx)` |
-| `TenantLicensing` | `tenancy.licensing` | Read tiers and licences (`Tiers`, `Licence`, `Licences`) and change a tenant's tier and licence window (`ApplyLicence`); used by a commercial module such as Billing |
-| `TenantURLs` | `tenancy.urls` | Public links on the tenant's primary domain |
-| `PlatformSiteTenants` | `tenancy.platform_site` | The reserved platform-site tenant |
-| `TenantIdentities` | `tenancy.identities` | Name and logo of the request host's tenant for public and sign-in pages |
-| `TenantDirectory` | `tenancy.directory` | Tenant names, status and domains for landlord features |
-| `TenantSnapshots` | `tenancy.snapshots` | Operator-only snapshot of a tenant's registered tables under the exclusive lock (Backup) |
-| `TenantRestores` | `tenancy.restores` | Operator-only restore of a tenant snapshot (Backup) |
-| `WorkspaceTenants` | `workspace.tenants` | Workspace tenant switcher |
+| core `tenancy.Tenants` | `tenancy.tenants` | Resolve hosts, enter a tenant from requests, jobs and commands; list tenants |
+| core `tenancy.Stores` | `tenancy.stores` | Where a tenant's scoped rows live, behind `database.Scoped(ctx)` |
+| core `tenancy.StorePurges` | `tenancy.purges` | Module purges of scoped rows (`module:purge`) |
+| `contracts.TenantLicensing` | `tenancy.licensing` | Read tiers and licences (`Tiers`, `Licence`, `Licences`) and change a tenant's tier and licence window (`ApplyLicence`); used by a commercial module such as Billing |
+| `contracts.TenantURLs` | `tenancy.urls` | Public links on the tenant's primary domain |
+| `contracts.PlatformSiteTenants` | `tenancy.platform_site` | The reserved platform-site tenant |
+| `contracts.TenantDirectory` | `tenancy.directory` | Tenant names, status and domains for landlord features |
+| `contracts.TenantSnapshots` | `tenancy.snapshots` | Operator-only snapshot of a tenant's registered tables under the exclusive lock (Backup) |
+| `contracts.TenantRestores` | `tenancy.restores` | Operator-only restore of a tenant snapshot (Backup) |
+| core `contracts.WorkspaceTenants` | `workspace.tenants` | Workspace tenant switcher |
+
+The host's tenant name in the shell top bar comes from core's `host_tenant`
+prop (`Tenants.Find`). Tenant logos stay stored and served at
+`/tenant-logo` until the shell release (step 20) shows them again.
 
 ## Testing
 
@@ -1456,9 +1504,9 @@ A moved `main` requires a new workflow run for its current commit.
 - No separate lock host: `DB_HOST` must not be a transaction-mode PgBouncer
   pool.
 - Goravel's own first connect (`gorm.Open` and `Ping`) still runs under the
-  core connection lock, and `facades.TenantDB` takes that lock once per
-  request, so a slow first PostgreSQL connect (up to `connect_timeout`) can
-  delay other requests' first `TenantDB` call.
+  core connection lock, and `database.Scoped` opens a store under that lock,
+  so a slow first PostgreSQL connect (up to `connect_timeout`) can delay
+  other requests' first `Scoped` call.
 - The directory has no bulk or sorting endpoint.
 - Tiers have no pricing, billing or quotas.
 
@@ -1482,8 +1530,44 @@ List pagination uses the shared workspace page-size choices (10, 25, 50, 100) an
 
 ### v0.6.0 (unreleased)
 
-Step 14 of the migration plan (security ports, ADR-23 R39–R44, R59), with Core
-`v0.9.0`.
+Steps 14 and 15 of the migration plan (security ports, ADR-23 R39–R44, R59;
+tenant scope and stores, R45–R49, R60), with Core `v0.9.0`.
+
+Step 15:
+
+- **Breaking:** Tenancy provides core's `tenancy.stores` (`Stores.Locate`)
+  and `tenancy.tenants` (`Single`, `Find`, `After`, `Resolve`, `Enter`), each
+  bound by its own provider (`TenancyStoresProvider`,
+  `TenancyTenantsProvider`), instead of `tenancy.database`
+  (`TenantDatabaseProvider`, `Manager.TenantDatabase`) and
+  `tenancy.operations` (`usecases.Operations`). Both pass core's
+  `contracts/tenancy/contracttest` suites. `tenancy.identities`
+  (`workspace.Identities`) is removed: core's `host_tenant` prop reads
+  `Tenants.Find`; logos stay stored and served at `/tenant-logo`.
+- **Breaking:** the `Domains` middleware (`Domains`, `DomainsFor`,
+  `ResolutionFailure`) is removed: core's `core.tenant` stage resolves and
+  enters the tenant. `Resolve.EnterHost` becomes `Resolve.Host` (no lock);
+  `middleware.Current` reads the tenant `Tenants.Enter` read under its lock.
+  In a single-organisation deployment `Tenants.Single` is `Unavailable`
+  (`tenancy.single.unavailable`) until the organisation is provisioned.
+- **Breaking:** core runs scoped migrations. `Storage.Migrate` /
+  `Manager.Migrate` and the `tenant_migrations` history are replaced by
+  `Storage.Prepare`, which calls core's `database.MigrateScoped`; the scoped
+  migration `20261208000000_drop_tenant_migrations` drops the old table.
+  Pending counts, retained-table inspection and module purges read and clear
+  `core_scoped_migrations`.
+- **Breaking:** the tenancy-only contracts core deleted live in
+  `github.com/gorazana/tenancy/contracts` with unchanged binding names:
+  licensing, tenant URLs, platform site, directory, snapshots, restores,
+  table definitions and the retained-table inspection. `ErrTenantUnavailable`
+  is replaced by error kinds (`tenancy.urls.unavailable` for URLs).
+- `config.LandlordPool` (moved from core) builds `database.pool`;
+  `internal/accountkeys` is Tenancy's own copy of the account foreign-key
+  detach for `20261130000000_detach_landlord_accounts`.
+- `testing/browsertest.Configure` sets the `TENANT_*` values of a browser run
+  inside its temporary root; the README documents every `TENANT_*` variable.
+
+Step 14:
 
 - **Breaking:** `module.json` optionally requires `security.accounts` and
   `security.catalogue` (`^1`) and does not require `security.identity` or

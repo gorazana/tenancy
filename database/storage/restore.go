@@ -9,22 +9,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/tenancy/contracts"
 	"io"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-
-	corecontracts "github.com/gorazana/core/contracts"
-	kernelscope "github.com/gorazana/core/kernel/scope"
-	"github.com/gorazana/tenancy/contracts"
 )
 
 // SnapshotSchemas lists the registered tables an archive must hold, in
 // registry order, then names the retired tables it may hold. A retired
 // table's columns are those the archive recorded when it was taken.
-func (m *Manager) SnapshotSchemas(ctx context.Context) ([]corecontracts.TenantTableDefinition, error) {
+func (m *Manager) SnapshotSchemas(ctx context.Context) ([]contracts.TenantTableDefinition, error) {
 	c, err := m.connection(m.shared)
 	if err != nil {
 		return nil, err
@@ -37,11 +35,11 @@ func (m *Manager) SnapshotSchemas(ctx context.Context) ([]corecontracts.TenantTa
 		return nil, err
 	}
 	for _, name := range m.retired {
-		schemas = append(schemas, corecontracts.TenantTableDefinition{Name: name, Retired: true})
+		schemas = append(schemas, contracts.TenantTableDefinition{Name: name, Retired: true})
 	}
 	// Purged tables may appear in an archive taken before their purge.
 	for _, name := range m.purged {
-		schemas = append(schemas, corecontracts.TenantTableDefinition{Name: name, Retired: true, Purged: true})
+		schemas = append(schemas, contracts.TenantTableDefinition{Name: name, Retired: true, Purged: true})
 	}
 	return schemas, nil
 }
@@ -49,8 +47,8 @@ func (m *Manager) SnapshotSchemas(ctx context.Context) ([]corecontracts.TenantTa
 // restoreSchemas checks an archive's table list against this registry: every
 // registered table, in order and unchanged, plus any retired tables. It
 // returns the retired ones in declared order (parents first).
-func (m *Manager) restoreSchemas(active, schemas []corecontracts.TenantTableDefinition) ([]corecontracts.TenantTableDefinition, error) {
-	retired := map[string]corecontracts.TenantTableDefinition{}
+func (m *Manager) restoreSchemas(active, schemas []contracts.TenantTableDefinition) ([]contracts.TenantTableDefinition, error) {
+	retired := map[string]contracts.TenantTableDefinition{}
 	skipped := map[string]bool{}
 	next := 0
 	for _, schema := range schemas {
@@ -67,7 +65,7 @@ func (m *Manager) restoreSchemas(active, schemas []corecontracts.TenantTableDefi
 			if _, repeated := retired[schema.Name]; repeated {
 				return nil, fmt.Errorf("restore schema repeats %s", schema.Name)
 			}
-			table := corecontracts.TenantTableDefinition{Name: schema.Name, Columns: slices.Clone(schema.Columns), PrimaryKey: slices.Clone(schema.PrimaryKey), Retired: true,
+			table := contracts.TenantTableDefinition{Name: schema.Name, Columns: slices.Clone(schema.Columns), PrimaryKey: slices.Clone(schema.PrimaryKey), Retired: true,
 				Engine: schema.Engine, ColumnTypes: slices.Clone(schema.ColumnTypes)}
 			if err := validRetiredDefinition(table); err != nil {
 				return nil, err
@@ -87,7 +85,7 @@ func (m *Manager) restoreSchemas(active, schemas []corecontracts.TenantTableDefi
 	if next != len(active) {
 		return nil, errors.New("restore schema table set mismatch")
 	}
-	out := make([]corecontracts.TenantTableDefinition, 0, len(retired))
+	out := make([]contracts.TenantTableDefinition, 0, len(retired))
 	for _, name := range m.retired {
 		if table, ok := retired[name]; ok {
 			out = append(out, table)
@@ -95,7 +93,7 @@ func (m *Manager) restoreSchemas(active, schemas []corecontracts.TenantTableDefi
 	}
 	return out, nil
 }
-func (m *Manager) restoreMarker(ctx context.Context, c connection, marker corecontracts.TenantRestoreMarker) error {
+func (m *Manager) restoreMarker(ctx context.Context, c connection, marker contracts.TenantRestoreMarker) error {
 	if m.byName[marker.Table] == "" || marker.OperationID == "" || len(marker.OperationID) > 128 {
 		return errors.New("restore receipt must use a registered tenant operation marker table")
 	}
@@ -108,7 +106,7 @@ func (m *Manager) restoreMarker(ctx context.Context, c connection, marker coreco
 	}
 	return nil
 }
-func (m *Manager) RestoreReceipt(ctx context.Context, marker corecontracts.TenantRestoreMarker) (bool, error) {
+func (m *Manager) RestoreReceipt(ctx context.Context, marker contracts.TenantRestoreMarker) (bool, error) {
 	scope := kernelscope.From(ctx)
 	store, selected := contracts.Store(ctx)
 	if scope.Tenant == 0 || !selected {
@@ -129,7 +127,7 @@ func (m *Manager) RestoreReceipt(ctx context.Context, marker corecontracts.Tenan
 // ImportSnapshot is physical storage infrastructure. The caller holds the
 // target tenant's exclusive operation lock, after validating all archive hashes.
 // All registered target rows and the receipt commit together or all roll back.
-func (m *Manager) ImportSnapshot(ctx context.Context, sourceTenant uint, source corecontracts.TenantRestoreSource, marker corecontracts.TenantRestoreMarker) error {
+func (m *Manager) ImportSnapshot(ctx context.Context, sourceTenant uint, source contracts.TenantRestoreSource, marker contracts.TenantRestoreMarker) error {
 	scope := kernelscope.From(ctx)
 	store, selected := contracts.Store(ctx)
 	if scope.Tenant == 0 || !selected || sourceTenant == 0 || source == nil {
@@ -198,7 +196,7 @@ func (m *Manager) ImportSnapshot(ctx context.Context, sourceTenant uint, source 
 	// the archive has rows for it.
 	imports := slices.Clone(active)
 	for _, table := range archived {
-		held := slices.IndexFunc(target, func(t corecontracts.TenantTableDefinition) bool { return t.Name == table.Name })
+		held := slices.IndexFunc(target, func(t contracts.TenantTableDefinition) bool { return t.Name == table.Name })
 		if held >= 0 {
 			if !sameColumns(table, target[held]) {
 				return fmt.Errorf("restore cannot carry retained table %s: its columns differ from the table in the target store", table.Name)
@@ -273,7 +271,7 @@ func (m *Manager) ImportSnapshot(ctx context.Context, sourceTenant uint, source 
 	}
 	return tx.Commit()
 }
-func importTable(ctx context.Context, tx *sql.Tx, c connection, table corecontracts.TenantTableDefinition, sourceTenant, targetTenant uint, stream io.Reader, source corecontracts.TenantRestoreSource) error {
+func importTable(ctx context.Context, tx *sql.Tx, c connection, table contracts.TenantTableDefinition, sourceTenant, targetTenant uint, stream io.Reader, source contracts.TenantRestoreSource) error {
 	placeholders := make([]string, len(table.Columns))
 	for i := range placeholders {
 		placeholders[i] = c.placeholder(i + 1)
@@ -299,7 +297,7 @@ func importTable(ctx context.Context, tx *sql.Tx, c connection, table corecontra
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var row []corecontracts.TenantSnapshotValue
+		var row []contracts.TenantSnapshotValue
 		err := decoder.Decode(&row)
 		if err == io.EOF {
 			break
@@ -310,7 +308,7 @@ func importTable(ctx context.Context, tx *sql.Tx, c connection, table corecontra
 		if len(row) != len(table.Columns) || discriminator < 0 || row[discriminator].Kind != "int" || row[discriminator].Data != strconv.FormatUint(uint64(sourceTenant), 10) {
 			return errors.New("restore row has invalid columns or another tenant discriminator")
 		}
-		row[discriminator] = corecontracts.TenantSnapshotValue{Kind: "int", Data: strconv.FormatUint(uint64(targetTenant), 10)}
+		row[discriminator] = contracts.TenantSnapshotValue{Kind: "int", Data: strconv.FormatUint(uint64(targetTenant), 10)}
 		if err = source.RewriteRow(ctx, table, row); err != nil {
 			return err
 		}
@@ -381,7 +379,7 @@ type restoredRows struct {
 	sum, xor uint64
 }
 
-func (d *restoredRows) add(row []corecontracts.TenantSnapshotValue) {
+func (d *restoredRows) add(row []contracts.TenantSnapshotValue) {
 	hash := sha256.New()
 	for _, value := range row {
 		kind, data := value.Kind, value.Data
@@ -404,7 +402,7 @@ func (d *restoredRows) add(row []corecontracts.TenantSnapshotValue) {
 	d.xor ^= word
 }
 
-func readRestored(ctx context.Context, tx *sql.Tx, c connection, table corecontracts.TenantTableDefinition, tenantID uint) (restoredRows, error) {
+func readRestored(ctx context.Context, tx *sql.Tx, c connection, table contracts.TenantTableDefinition, tenantID uint) (restoredRows, error) {
 	var digest restoredRows
 	rows, err := tx.QueryContext(ctx, "SELECT "+columnsSQL(table.Columns)+" FROM "+c.table(table.Name)+" WHERE tenant_id = "+c.placeholder(1), tenantID)
 	if err != nil {
@@ -416,7 +414,7 @@ func readRestored(ctx context.Context, tx *sql.Tx, c connection, table corecontr
 		if err != nil {
 			return digest, err
 		}
-		row := make([]corecontracts.TenantSnapshotValue, len(values))
+		row := make([]contracts.TenantSnapshotValue, len(values))
 		for i, value := range values {
 			if row[i], err = snapshotValue(value); err != nil {
 				return digest, fmt.Errorf("restore verification of %s.%s: %w", table.Name, table.Columns[i], err)
@@ -449,7 +447,7 @@ func isRestoreForeignKey(err error) bool {
 	var coded interface{ SQLState() string }
 	return errors.As(err, &coded) && coded.SQLState() == "23503"
 }
-func decodeSnapshotValue(v corecontracts.TenantSnapshotValue) (any, error) {
+func decodeSnapshotValue(v contracts.TenantSnapshotValue) (any, error) {
 	switch v.Kind {
 	case "null":
 		if v.Data != "" {

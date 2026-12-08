@@ -33,9 +33,9 @@ func (r keysetRepository) IDsAfter(_ context.Context, after uint, limit int) ([]
 	return ids, nil
 }
 
-// PERF-015: TenantsAfter pages non-archived tenants after the cursor, by
-// keyset when the repository offers it, without loading the full list.
-func TestOperationsTenantsAfter(t *testing.T) {
+// PERF-015: After pages non-archived tenants after the cursor, by keyset
+// when the repository offers it, without loading the full list.
+func TestTenantsAfter(t *testing.T) {
 	base := &listingRepository{}
 	for id := uint(1); id <= 6; id++ {
 		status := domain.StatusActive
@@ -46,12 +46,12 @@ func TestOperationsTenantsAfter(t *testing.T) {
 	}
 	for _, repo := range []contracts.Repository{base, keysetRepository{base}} {
 		base.listings = 0
-		ops := NewOperations(nil, repo)
-		first, err := ops.TenantsAfter(context.Background(), 0, 3)
+		ops := NewTenants(nil, repo, nil, func() string { return ModeMulti }, func() uint { return 0 })
+		first, err := ops.After(context.Background(), 0, 3)
 		if err != nil || fmt.Sprint(first) != "[1 2 4]" {
 			t.Fatalf("%T first page %v %v", repo, first, err)
 		}
-		rest, err := ops.TenantsAfter(context.Background(), 4, 3)
+		rest, err := ops.After(context.Background(), 4, 3)
 		if err != nil || fmt.Sprint(rest) != "[5 6]" {
 			t.Fatalf("%T second page %v %v", repo, rest, err)
 		}

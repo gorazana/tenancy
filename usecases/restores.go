@@ -3,23 +3,21 @@ package usecases
 import (
 	"context"
 	"errors"
-	"regexp"
-	"time"
-
-	corecontracts "github.com/gorazana/core/contracts"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
+	"regexp"
+	"time"
 )
 
 type RestoreStorage interface {
-	SnapshotSchemas(context.Context) ([]corecontracts.TenantTableDefinition, error)
-	Migrate(context.Context, string) error
-	Snapshot(context.Context, func(corecontracts.TenantSnapshotReader) error) error
-	ImportSnapshot(context.Context, uint, corecontracts.TenantRestoreSource, corecontracts.TenantRestoreMarker) error
-	RestoreReceipt(context.Context, corecontracts.TenantRestoreMarker) (bool, error)
+	SnapshotSchemas(context.Context) ([]contracts.TenantTableDefinition, error)
+	Prepare(context.Context, string) error
+	Snapshot(context.Context, func(contracts.TenantSnapshotReader) error) error
+	ImportSnapshot(context.Context, uint, contracts.TenantRestoreSource, contracts.TenantRestoreMarker) error
+	RestoreReceipt(context.Context, contracts.TenantRestoreMarker) (bool, error)
 	Cleanup(context.Context, string, uint) error
-	Disposable(context.Context, uint, string, func(context.Context, corecontracts.TenantRestoreSession) error) error
+	Disposable(context.Context, uint, string, func(context.Context, contracts.TenantRestoreSession) error) error
 	RecoverDisposable(context.Context, string) error
 	CleanupDisposableFiles(context.Context, uint, string, func(context.Context) error) error
 }
@@ -36,15 +34,15 @@ type Restores struct {
 }
 
 var restoreOperation = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-var _ corecontracts.TenantRestores = Restores{}
+var _ contracts.TenantRestores = Restores{}
 
-func (s Restores) Schemas(ctx context.Context) ([]corecontracts.TenantTableDefinition, error) {
+func (s Restores) Schemas(ctx context.Context) ([]contracts.TenantTableDefinition, error) {
 	if s.Storage == nil {
 		return nil, errors.New("tenant restore storage is unavailable")
 	}
 	return s.Storage.SnapshotSchemas(ctx)
 }
-func (s Restores) WithTarget(ctx context.Context, request corecontracts.TenantRestoreRequest, consume func(context.Context, corecontracts.TenantRestoreSession) error) error {
+func (s Restores) WithTarget(ctx context.Context, request contracts.TenantRestoreRequest, consume func(context.Context, contracts.TenantRestoreSession) error) error {
 	if kernelscope.From(ctx).Tenant != 0 {
 		return domain.ErrForbidden
 	}
@@ -79,7 +77,7 @@ func (s Restores) WithTarget(ctx context.Context, request corecontracts.TenantRe
 	tenant, err := s.Tenants.Get(ctx, id)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return corecontracts.ErrRestoreTargetMissing
+			return contracts.ErrRestoreTargetMissing
 		}
 		return err
 	}
@@ -112,7 +110,7 @@ func (s Restores) WithTarget(ctx context.Context, request corecontracts.TenantRe
 		return err
 	}
 	if !request.Recovery {
-		if err = s.Storage.Migrate(ctx, tenant.Connection); err != nil {
+		if err = s.Storage.Prepare(ctx, tenant.Connection); err != nil {
 			return err
 		}
 	}
@@ -122,7 +120,7 @@ func (s Restores) WithTarget(ctx context.Context, request corecontracts.TenantRe
 	}
 	return s.Claims.ReleaseRestoreClaim(ctx, id, request.OperationID)
 }
-func (s Restores) Disposable(ctx context.Context, tenant uint, operation string, consume func(context.Context, corecontracts.TenantRestoreSession) error) error {
+func (s Restores) Disposable(ctx context.Context, tenant uint, operation string, consume func(context.Context, contracts.TenantRestoreSession) error) error {
 	if kernelscope.From(ctx).Tenant != 0 {
 		return domain.ErrForbidden
 	}
@@ -151,18 +149,18 @@ func (s Restores) RecoverDisposable(ctx context.Context, tenant uint, operation 
 type restoreSession struct {
 	owner   Restores
 	tenant  *domain.Tenant
-	request corecontracts.TenantRestoreRequest
+	request contracts.TenantRestoreRequest
 }
 
 func (s *restoreSession) TenantID() uint    { return s.tenant.ID }
 func (s *restoreSession) IsSuspended() bool { return s.tenant.Status == domain.StatusSuspended }
-func (s *restoreSession) Import(ctx context.Context, source uint, reader corecontracts.TenantRestoreSource, marker corecontracts.TenantRestoreMarker) error {
+func (s *restoreSession) Import(ctx context.Context, source uint, reader contracts.TenantRestoreSource, marker contracts.TenantRestoreMarker) error {
 	return s.owner.Storage.ImportSnapshot(ctx, source, reader, marker)
 }
-func (s *restoreSession) HasReceipt(ctx context.Context, marker corecontracts.TenantRestoreMarker) (bool, error) {
+func (s *restoreSession) HasReceipt(ctx context.Context, marker contracts.TenantRestoreMarker) (bool, error) {
 	return s.owner.Storage.RestoreReceipt(ctx, marker)
 }
-func (s *restoreSession) Snapshot(ctx context.Context, consume func(corecontracts.TenantSnapshotReader) error) error {
+func (s *restoreSession) Snapshot(ctx context.Context, consume func(contracts.TenantSnapshotReader) error) error {
 	return s.owner.Storage.Snapshot(ctx, consume)
 }
 func (s *restoreSession) Activate(ctx context.Context) error {
@@ -208,7 +206,7 @@ func (s Restores) WithOperation(ctx context.Context, operation string, wait bool
 	cancel()
 	if err != nil {
 		if !wait && errors.Is(err, context.DeadlineExceeded) {
-			return corecontracts.ErrRestoreBusy
+			return contracts.ErrRestoreBusy
 		}
 		return err
 	}

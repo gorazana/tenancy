@@ -133,11 +133,11 @@ func (m *Manager) PurgeModuleRows(ctx context.Context, name string, tenantID uin
 
 // DropModuleTables drops the named tables from one store once none of them
 // holds a row of any tenant, children first, together with their
-// tenant_migrations rows and data-only copy records, in one transaction. If
+// core_scoped_migrations rows and data-only copy records, in one transaction. If
 // any table still holds rows nothing is dropped and the remaining row counts
 // are returned: a shared table goes only after its last organisation.
 //
-// It takes the store's migration lock, as Migrate does, so a concurrent
+// It takes the store's migration lock, as Prepare does, so a concurrent
 // tenant:migrate neither recreates nor reads a half-dropped set.
 func (m *Manager) DropModuleTables(ctx context.Context, name string, tables, migrations []string) (dropped []string, remaining map[string]int64, err error) {
 	if err := m.purgeTables(tables); err != nil {
@@ -200,11 +200,11 @@ func (m *Manager) DropModuleTables(ctx context.Context, name string, tables, mig
 		}
 		dropped = append(dropped, present[i])
 	}
-	if held, err := c.hasTableOn(ctx, tx, "tenant_migrations"); err != nil {
+	if held, err := c.hasTableOn(ctx, tx, scopedMigrations); err != nil {
 		return nil, nil, err
 	} else if held {
 		for _, signature := range migrations {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM "+c.table("tenant_migrations")+" WHERE signature = "+c.placeholder(1), signature); err != nil {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM "+c.table(scopedMigrations)+" WHERE signature = "+c.placeholder(1), signature); err != nil {
 				return nil, nil, err
 			}
 		}

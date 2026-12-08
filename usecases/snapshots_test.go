@@ -3,23 +3,21 @@ package usecases
 import (
 	"context"
 	"errors"
-	"testing"
-
-	corecontracts "github.com/gorazana/core/contracts"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
+	"testing"
 )
 
-type snapshotStorageFunc func(context.Context, func(corecontracts.TenantSnapshotReader) error) error
+type snapshotStorageFunc func(context.Context, func(contracts.TenantSnapshotReader) error) error
 
-func (f snapshotStorageFunc) Snapshot(ctx context.Context, consume func(corecontracts.TenantSnapshotReader) error) error {
+func (f snapshotStorageFunc) Snapshot(ctx context.Context, consume func(contracts.TenantSnapshotReader) error) error {
 	return f(ctx, consume)
 }
 func TestSnapshotHoldsTransferLockAndReleasesAfterFailure(t *testing.T) {
 	repo, _, locks := fixture()
 	expected := errors.New("synthetic archive write failure")
-	service := Snapshots{Tenants: repo, Locks: locks, Storage: snapshotStorageFunc(func(ctx context.Context, consume func(corecontracts.TenantSnapshotReader) error) error {
+	service := Snapshots{Tenants: repo, Locks: locks, Storage: snapshotStorageFunc(func(ctx context.Context, consume func(contracts.TenantSnapshotReader) error) error {
 		scope := kernelscope.From(ctx)
 		ok := scope.Tenant != 0
 		store, selected := contracts.Store(ctx)
@@ -28,7 +26,7 @@ func TestSnapshotHoldsTransferLockAndReleasesAfterFailure(t *testing.T) {
 		}
 		return consume(nil)
 	})}
-	err := service.Capture(context.Background(), 7, func(context.Context, corecontracts.TenantSnapshotReader) error {
+	err := service.Capture(context.Background(), 7, func(context.Context, contracts.TenantSnapshotReader) error {
 		if locks.held != 1 {
 			t.Fatal("released before consumer")
 		}
@@ -38,7 +36,7 @@ func TestSnapshotHoldsTransferLockAndReleasesAfterFailure(t *testing.T) {
 		t.Fatalf("failure/release: %v held=%d", err, locks.held)
 	}
 	repo.tenant.Status = domain.StatusMoving
-	if err := service.Capture(context.Background(), 7, func(context.Context, corecontracts.TenantSnapshotReader) error {
+	if err := service.Capture(context.Background(), 7, func(context.Context, contracts.TenantSnapshotReader) error {
 		t.Fatal("moving tenant captured")
 		return nil
 	}); !errors.Is(err, domain.ErrBusy) || locks.held != 0 {
@@ -53,13 +51,13 @@ func TestSnapshotCapturesAnArchivedTenantWithoutChangingIt(t *testing.T) {
 	repo.tenant.Status = domain.StatusArchived
 	before := repo.tenant
 	captured := false
-	service := Snapshots{Tenants: repo, Locks: locks, Storage: snapshotStorageFunc(func(ctx context.Context, consume func(corecontracts.TenantSnapshotReader) error) error {
+	service := Snapshots{Tenants: repo, Locks: locks, Storage: snapshotStorageFunc(func(ctx context.Context, consume func(contracts.TenantSnapshotReader) error) error {
 		if scope := kernelscope.From(ctx); !(scope.Tenant != 0) || uint(scope.Tenant) != 7 || locks.held != 1 || !locks.exclusive[len(locks.exclusive)-1] {
 			t.Fatal("the archived tenant's snapshot is not fenced and scoped")
 		}
 		return consume(nil)
 	})}
-	if err := service.Capture(context.Background(), 7, func(context.Context, corecontracts.TenantSnapshotReader) error {
+	if err := service.Capture(context.Background(), 7, func(context.Context, contracts.TenantSnapshotReader) error {
 		captured = true
 		return nil
 	}); err != nil || !captured || locks.held != 0 {
@@ -89,18 +87,18 @@ func (r claimedRepository) ClaimedOperations(context.Context) ([]string, error) 
 
 func TestSnapshotRefusesTenantUnderRestoreClaim(t *testing.T) {
 	repo, _, locks := fixture()
-	service := Snapshots{Tenants: claimedRepository{tenantRepository: repo, operation: "restore-op"}, Locks: locks, Storage: snapshotStorageFunc(func(context.Context, func(corecontracts.TenantSnapshotReader) error) error {
+	service := Snapshots{Tenants: claimedRepository{tenantRepository: repo, operation: "restore-op"}, Locks: locks, Storage: snapshotStorageFunc(func(context.Context, func(contracts.TenantSnapshotReader) error) error {
 		t.Fatal("claimed tenant reached snapshot storage")
 		return nil
 	})}
-	err := service.Capture(context.Background(), 7, func(context.Context, corecontracts.TenantSnapshotReader) error { return nil })
+	err := service.Capture(context.Background(), 7, func(context.Context, contracts.TenantSnapshotReader) error { return nil })
 	if !errors.Is(err, domain.ErrRestoreInProgress) || locks.held != 0 {
 		t.Fatalf("claimed capture: %v held=%d", err, locks.held)
 	}
-	service = Snapshots{Tenants: claimedRepository{tenantRepository: repo}, Locks: locks, Storage: snapshotStorageFunc(func(ctx context.Context, consume func(corecontracts.TenantSnapshotReader) error) error {
+	service = Snapshots{Tenants: claimedRepository{tenantRepository: repo}, Locks: locks, Storage: snapshotStorageFunc(func(ctx context.Context, consume func(contracts.TenantSnapshotReader) error) error {
 		return consume(nil)
 	})}
-	if err = service.Capture(context.Background(), 7, func(context.Context, corecontracts.TenantSnapshotReader) error { return nil }); err != nil {
+	if err = service.Capture(context.Background(), 7, func(context.Context, contracts.TenantSnapshotReader) error { return nil }); err != nil {
 		t.Fatalf("unclaimed capture: %v", err)
 	}
 }

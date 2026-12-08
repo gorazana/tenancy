@@ -13,8 +13,6 @@ import (
 
 	"github.com/goravel/framework/contracts/database/orm"
 	coredatabase "github.com/gorazana/core/database"
-	kernelscope "github.com/gorazana/core/kernel/scope"
-	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
 
@@ -237,8 +235,7 @@ func TestSlowBuildDoesNotBlockCachedLookups(t *testing.T) {
 			done <- err
 			return
 		}
-		scope := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(1)), "shared")
-		if _, err := f.manager.TenantDatabase(scope); err != nil {
+		if _, err := f.manager.StoreOf(context.Background(), "shared"); err != nil {
 			done <- err
 			return
 		}

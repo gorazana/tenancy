@@ -29,7 +29,7 @@ func TestRegistryCheckAcceptsDeclaredRetiredTables(t *testing.T) {
 	ctx := context.Background()
 	shared := scoped(t, f.manager, "shared")
 	retire(t, shared, retiredParents, retiredChildren)
-	if err := f.manager.Migrate(ctx, "shared"); err == nil || !strings.Contains(err.Error(), "tenant table old_") || !strings.Contains(err.Error(), "missing from the migration registry") {
+	if err := f.manager.Prepare(ctx, "shared"); err == nil || !strings.Contains(err.Error(), "tenant table old_") || !strings.Contains(err.Error(), "missing from the migration registry") {
 		t.Fatalf("an undeclared removed table was accepted: %v", err)
 	}
 	if err := f.manager.DeclareRetired("old_lists", "old_items"); err != nil {
@@ -37,7 +37,7 @@ func TestRegistryCheckAcceptsDeclaredRetiredTables(t *testing.T) {
 	}
 	// The store that holds them and the store that never did are both valid.
 	for _, name := range []string{"shared", "isolated"} {
-		if err := f.manager.Migrate(ctx, name); err != nil {
+		if err := f.manager.Prepare(ctx, name); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -46,7 +46,7 @@ func TestRegistryCheckAcceptsDeclaredRetiredTables(t *testing.T) {
 	}
 	// Other unknown tenant data is still refused.
 	retire(t, shared, "CREATE TABLE stray_rows (tenant_id INTEGER NOT NULL,id INTEGER NOT NULL,PRIMARY KEY(tenant_id,id))")
-	if err := f.manager.Migrate(ctx, "shared"); err == nil || !strings.Contains(err.Error(), "tenant table stray_rows is missing from the migration registry") {
+	if err := f.manager.Prepare(ctx, "shared"); err == nil || !strings.Contains(err.Error(), "tenant table stray_rows is missing from the migration registry") {
 		t.Fatalf("unregistered tenant data ignored: %v", err)
 	}
 }
@@ -57,7 +57,7 @@ func TestDeclareRetiredRejectsContradictions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, table := range map[string]string{
-		"registered tenant table": "notes", "landlord table": "job_runs", "reserved table": "tenant_migrations", "invalid name": "Old Items",
+		"registered tenant table": "notes", "landlord table": "job_runs", "reserved table": "core_scoped_migrations", "invalid name": "Old Items",
 	} {
 		if err := f.manager.DeclareRetired(table); err == nil {
 			t.Errorf("%s %q was declared retired", name, table)
@@ -81,7 +81,7 @@ func TestRetiredTablesMustStayCarriable(t *testing.T) {
 		if err := f.manager.DeclareRetired("old_lists"); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.manager.Migrate(context.Background(), "shared"); err == nil || !strings.Contains(err.Error(), "no primary key") {
+		if err := f.manager.Prepare(context.Background(), "shared"); err == nil || !strings.Contains(err.Error(), "no primary key") {
 			t.Fatalf("a retired table without a primary key was accepted: %v", err)
 		}
 	})
@@ -92,7 +92,7 @@ func TestRetiredTablesMustStayCarriable(t *testing.T) {
 		if err := f.manager.DeclareRetired("old_lists", "old_items"); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.manager.Migrate(context.Background(), "shared"); err == nil || !strings.Contains(err.Error(), "must include tenant_id") {
+		if err := f.manager.Prepare(context.Background(), "shared"); err == nil || !strings.Contains(err.Error(), "must include tenant_id") {
 			t.Fatalf("a retired foreign key without tenant ownership was accepted: %v", err)
 		}
 	})
@@ -105,7 +105,7 @@ func TestRetiredTablesMustStayCarriable(t *testing.T) {
 		if err := f.manager.DeclareRetired("old_lists"); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.manager.Migrate(context.Background(), "shared"); err == nil || !strings.Contains(err.Error(), "references landlord or unregistered table") {
+		if err := f.manager.Prepare(context.Background(), "shared"); err == nil || !strings.Contains(err.Error(), "references landlord or unregistered table") {
 			t.Fatalf("a registered table referencing a retired table was accepted: %v", err)
 		}
 	})

@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"github.com/goravel/framework/contracts/database/orm"
-	corecontracts "github.com/gorazana/core/contracts"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/database/entities"
 	"github.com/gorazana/tenancy/database/mappers"
 	"github.com/gorazana/tenancy/domain"
@@ -46,7 +46,7 @@ func (r *Tenants) RestoreTenant(ctx context.Context, operation string, actor uin
 			return nil
 		}
 		if !create {
-			return corecontracts.ErrRestoreTargetMissing
+			return tenancycontracts.ErrRestoreTargetMissing
 		}
 		row := entities.Tenant{Name: "Backup restore " + operation, Slug: restoreSlug(operation), Status: domain.StatusSuspended, Connection: r.shared, Version: 1, LicenseStatus: domain.LicenseActive}
 		if err := tx.Create(&row); err != nil {

@@ -10,7 +10,7 @@ import (
 	mockshttp "github.com/goravel/framework/mocks/http"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/kernel/errs"
-	"github.com/gorazana/tenancy/domain"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/stretchr/testify/mock"
 )
 
@@ -26,12 +26,12 @@ func useIdentity(t *testing.T, err error) {
 func scopeRequest(t *testing.T, tenant bool) (*mockshttp.Context, *mockshttp.ContextRequest, *mockshttp.ContextResponse) {
 	t.Helper()
 	ctx := mockshttp.NewContext(t)
-	ctx.EXPECT().Value(mock.Anything).RunAndReturn(func(key any) any {
-		if _, ok := key.(tenantKey); ok && tenant {
-			return &domain.Tenant{ID: 3}
-		}
-		return nil
-	}).Maybe()
+	// core's core.tenant stage put tenant 3 in scope, or none.
+	scoped := context.Background()
+	if tenant {
+		scoped = kernelscope.WithTenant(scoped, 3)
+	}
+	ctx.EXPECT().Value(mock.Anything).RunAndReturn(scoped.Value).Maybe()
 	ctx.EXPECT().Err().Return(nil).Maybe()
 	request := mockshttp.NewContextRequest(t)
 	ctx.EXPECT().Request().Return(request).Maybe()

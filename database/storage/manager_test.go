@@ -17,8 +17,6 @@ import (
 	"github.com/goravel/framework/contracts/database"
 	"github.com/goravel/framework/contracts/database/orm"
 	"github.com/goravel/framework/contracts/database/schema"
-	corecontracts "github.com/gorazana/core/contracts"
-	kernelscope "github.com/gorazana/core/kernel/scope"
 	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	_ "github.com/ncruces/go-sqlite3/driver"
 	_ "github.com/ncruces/go-sqlite3/embed"
@@ -100,7 +98,7 @@ type fixture struct {
 	calls   map[string]int
 }
 
-func newFixture(t *testing.T, extra ...corecontracts.TenantTableDefinition) fixture {
+func newFixture(t *testing.T, extra ...tenancycontracts.TenantTableDefinition) fixture {
 	t.Helper()
 	directory := t.TempDir()
 	connections := map[string]*testORM{}
@@ -118,7 +116,7 @@ func newFixture(t *testing.T, extra ...corecontracts.TenantTableDefinition) fixt
 	connections["isolated"].connections = connections
 	cfg := &testConfig{values: map[string]any{"database.default": "shared", "database.connections.shared": true, "database.connections.isolated": true, "tenancy.lock_directory": filepath.Join(directory, "locks")}}
 	calls := map[string]int{}
-	tables := []corecontracts.TenantTableDefinition{{Name: "notes", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"tenant_id", "id"}}}
+	tables := []tenancycontracts.TenantTableDefinition{{Name: "notes", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"tenant_id", "id"}}}
 	tables = append(tables, extra...)
 	migration := fixtureMigration{Signature: "create_notes", Tables: tables, Up: func(ctx context.Context, schema schema.Schema) error {
 		db := testOrmOf(schema.Orm())
@@ -147,7 +145,7 @@ func newFixture(t *testing.T, extra ...corecontracts.TenantTableDefinition) fixt
 		t.Fatal(err)
 	}
 	for _, name := range []string{"shared", "isolated"} {
-		if err := manager.Migrate(context.Background(), name); err != nil {
+		if err := manager.Prepare(context.Background(), name); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -229,26 +227,10 @@ func count(t *testing.T, m *Manager, tenantID uint, connection, table string) in
 	return n
 }
 
-func TestTenantDatabaseRequiresTrustedScope(t *testing.T) {
-	f := newFixture(t)
-	if _, err := f.manager.TenantDatabase(context.Background()); err == nil {
-		t.Fatal("unscoped database access allowed")
-	}
-	put(t, f.manager, 1, "shared", "notes", map[string]any{"id": 1, "value": "one"})
-	put(t, f.manager, 2, "shared", "notes", map[string]any{"id": 1, "value": "two"})
-	db, err := f.manager.TenantDatabase(tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(1)), "shared"))
-	if err != nil || db.TenantID != 1 || db.Connection != "shared" {
-		t.Fatalf("scope not carried: %+v", db)
-	}
-	if valueFor(t, f.manager, 1, "shared") != "one" || valueFor(t, f.manager, 2, "shared") != "two" {
-		t.Fatal("tenant rows mixed")
-	}
-}
-
 func TestMigrationsStayOnSelectedConnectionAndAreIdempotent(t *testing.T) {
 	f := newFixture(t)
 	for _, name := range []string{"shared", "isolated"} {
-		if err := f.manager.Migrate(context.Background(), name); err != nil {
+		if err := f.manager.Prepare(context.Background(), name); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -260,19 +242,19 @@ func TestMigrationsStayOnSelectedConnectionAndAreIdempotent(t *testing.T) {
 	if f.config.GetString("database.default") != "shared" || f.manager.SharedConnection() != "shared" {
 		t.Fatal("global connection changed")
 	}
-	if _, err := f.manager.TenantDatabase(tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(1)), "file:/arbitrary/database")); err == nil {
+	if _, err := f.manager.StoreOf(context.Background(), "file:/arbitrary/database"); err == nil {
 		t.Fatal("unconfigured connection accepted")
 	}
 	if _, err := f.orm.pool.Exec("CREATE TABLE unknown_data (tenant_id INTEGER, value TEXT)"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.manager.Migrate(context.Background(), "shared"); err == nil || !strings.Contains(err.Error(), "missing from the migration registry") {
+	if err := f.manager.Prepare(context.Background(), "shared"); err == nil || !strings.Contains(err.Error(), "missing from the migration registry") {
 		t.Fatalf("unregistered tenant data ignored: %v", err)
 	}
 }
 
 func TestTransferIsReversibleVerifiedAndTenantScoped(t *testing.T) {
-	child := corecontracts.TenantTableDefinition{Name: "children", Columns: []string{"tenant_id", "id", "note_id"}, PrimaryKey: []string{"tenant_id", "id"}}
+	child := tenancycontracts.TenantTableDefinition{Name: "children", Columns: []string{"tenant_id", "id", "note_id"}, PrimaryKey: []string{"tenant_id", "id"}}
 	f := newFixture(t, child)
 	ctx := context.Background()
 	put(t, f.manager, 1, "shared", "notes", map[string]any{"id": 1, "value": "first"})
@@ -320,7 +302,7 @@ func TestTransferIsReversibleVerifiedAndTenantScoped(t *testing.T) {
 }
 
 func TestGlobalPrimaryKeyCollisionDoesNotModifyAnotherTenant(t *testing.T) {
-	global := corecontracts.TenantTableDefinition{Name: "global_keys", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"id"}}
+	global := tenancycontracts.TenantTableDefinition{Name: "global_keys", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"id"}}
 	f := newFixture(t, global)
 	put(t, f.manager, 1, "shared", "notes", map[string]any{"id": 1, "value": "source"})
 	put(t, f.manager, 1, "shared", "global_keys", map[string]any{"id": 1, "value": "source"})
@@ -364,19 +346,14 @@ func TestConcurrentScopesNeverSwitchGlobalDatabase(t *testing.T) {
 		wg.Add(1)
 		go func(id uint, name string) {
 			defer wg.Done()
-			ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(id)), name)
-			db, err := f.manager.TenantDatabase(ctx)
-			if err != nil {
-				errs <- err
-				return
-			}
-			c, err := f.manager.connection(db.Connection)
+			ctx := context.Background()
+			c, err := f.manager.connectionCtx(ctx, name)
 			if err != nil {
 				errs <- err
 				return
 			}
 			for row := 1; row <= 20; row++ {
-				if err := upsert(ctx, c, db.TenantID, "notes", map[string]any{"id": row, "value": fmt.Sprint(id)}); err != nil {
+				if err := upsert(ctx, c, id, "notes", map[string]any{"id": row, "value": fmt.Sprint(id)}); err != nil {
 					errs <- err
 					return
 				}
@@ -402,7 +379,7 @@ func TestTenantForeignKeysRequireOwnershipInConstraint(t *testing.T) {
 	for _, reference := range []string{"notes(id)", "users(id)"} {
 		t.Run(reference, func(t *testing.T) {
 			f := newFixture(t)
-			migration := fixtureMigration{Signature: "unsafe_relation", Tables: []corecontracts.TenantTableDefinition{{Name: "unsafe_children", Columns: []string{"tenant_id", "id", "note_id"}, PrimaryKey: []string{"tenant_id", "id"}}}, Up: func(ctx context.Context, s schema.Schema) error {
+			migration := fixtureMigration{Signature: "unsafe_relation", Tables: []tenancycontracts.TenantTableDefinition{{Name: "unsafe_children", Columns: []string{"tenant_id", "id", "note_id"}, PrimaryKey: []string{"tenant_id", "id"}}}, Up: func(ctx context.Context, s schema.Schema) error {
 				_, err := testOrmOf(s.Orm()).pool.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS unsafe_children (tenant_id INTEGER NOT NULL,id INTEGER NOT NULL,note_id INTEGER,PRIMARY KEY(tenant_id,id),FOREIGN KEY(note_id) REFERENCES "+reference+")")
 				return err
 			}}
@@ -410,7 +387,7 @@ func TestTenantForeignKeysRequireOwnershipInConstraint(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := manager.Migrate(context.Background(), "shared"); err == nil {
+			if err := manager.Prepare(context.Background(), "shared"); err == nil {
 				t.Fatal("unsafe cross-tenant or landlord foreign key accepted")
 			}
 		})
@@ -422,7 +399,7 @@ func TestInterruptedTenantMigrationCanBeRetried(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	attempts := 0
-	migration := fixtureMigration{Signature: "retryable_create", Tables: []corecontracts.TenantTableDefinition{{Name: "retry_notes", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"tenant_id", "id"}}}, Up: func(ctx context.Context, s schema.Schema) error {
+	migration := fixtureMigration{Signature: "retryable_create", Tables: []tenancycontracts.TenantTableDefinition{{Name: "retry_notes", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"tenant_id", "id"}}}, Up: func(ctx context.Context, s schema.Schema) error {
 		attempts++
 		_, err := testOrmOf(s.Orm()).pool.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS retry_notes (tenant_id INTEGER NOT NULL,id INTEGER NOT NULL,value TEXT,PRIMARY KEY(tenant_id,id))")
 		if attempts == 1 {
@@ -434,10 +411,10 @@ func TestInterruptedTenantMigrationCanBeRetried(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.Migrate(ctx, "shared"); !errors.Is(err, context.Canceled) {
+	if err := manager.Prepare(ctx, "shared"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("interrupted migration error: %v", err)
 	}
-	if err := manager.Migrate(context.Background(), "shared"); err != nil {
+	if err := manager.Prepare(context.Background(), "shared"); err != nil {
 		t.Fatalf("migration cannot resume after DDL completed: %v", err)
 	}
 	if attempts != 2 {
@@ -472,7 +449,7 @@ func TestDeclaredLandlordTablesAreNotTenantTables(t *testing.T) {
 	if _, err := f.orm.pool.Exec("CREATE TABLE job_runs (id TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL)"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.manager.Migrate(context.Background(), "shared"); err == nil || !strings.Contains(err.Error(), "missing from the migration registry") {
+	if err := f.manager.Prepare(context.Background(), "shared"); err == nil || !strings.Contains(err.Error(), "missing from the migration registry") {
 		t.Fatalf("undeclared landlord table: %v", err)
 	}
 	if err := f.manager.DeclareLandlord("notes"); err == nil {
@@ -481,7 +458,7 @@ func TestDeclaredLandlordTablesAreNotTenantTables(t *testing.T) {
 	if err := f.manager.DeclareLandlord("job_runs"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.manager.Migrate(context.Background(), "shared"); err != nil {
+	if err := f.manager.Prepare(context.Background(), "shared"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -491,11 +468,13 @@ func TestDeclaredLandlordTablesAreNotTenantTables(t *testing.T) {
 // delays it.
 func TestCachedConnectionLookupTakesNoLock(t *testing.T) {
 	f := newFixture(t)
-	scope := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(1)), "isolated")
+	if _, err := f.manager.connection("isolated"); err != nil {
+		t.Fatal(err)
+	}
 	f.manager.connectionMu.Lock()
 	done := make(chan error, 1)
 	go func() {
-		_, err := f.manager.TenantDatabase(scope)
+		_, err := f.manager.connectionCtx(context.Background(), "isolated")
 		done <- err
 	}()
 	select {
@@ -566,14 +545,13 @@ func TestConcurrentLookupsAndForget(t *testing.T) {
 					f.manager.forget("isolated")
 					continue
 				}
-				scope := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(uint(g+1))), name)
-				db, err := f.manager.TenantDatabase(scope)
+				c, err := f.manager.connectionCtx(context.Background(), name)
 				if err != nil && strings.Contains(err.Error(), "removed while it was being opened") {
 					// A build that raced forget() is not published (PERF-F15d).
 					continue
 				}
-				if err != nil || db.Connection != name || db.DB == nil {
-					t.Errorf("TenantDatabase(%s) = %+v, %v", name, db, err)
+				if err != nil || c.pool == nil {
+					t.Errorf("connectionCtx(%s) = %+v, %v", name, c, err)
 					return
 				}
 				f.manager.connectionSchema(name)

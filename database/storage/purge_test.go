@@ -12,7 +12,7 @@ var retiredNames = []string{"old_lists", "old_items"}
 
 func signatures(t *testing.T, c connection) []string {
 	t.Helper()
-	rows, err := c.pool.QueryContext(context.Background(), "SELECT signature FROM "+c.table("tenant_migrations")+" ORDER BY signature")
+	rows, err := c.pool.QueryContext(context.Background(), "SELECT signature FROM "+c.table("core_scoped_migrations")+" ORDER BY signature")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,12 +33,12 @@ func signatures(t *testing.T, c connection) []string {
 // organisation, children before parents, and the migration history cleaned.
 func purgeScenario(t *testing.T, m *Manager, shared, isolated connection, ctx context.Context) {
 	t.Helper()
-	run(t, shared, "INSERT INTO "+shared.table("tenant_migrations")+" (signature) VALUES ('create_old_tables')")
+	run(t, shared, "INSERT INTO "+shared.table("core_scoped_migrations")+" (signature) VALUES ('create_old_tables')")
 	// Organisation 1 moved its retired rows into the isolated store earlier.
 	if err := m.Copy(ctx, 1, "shared", "isolated", false); err != nil {
 		t.Fatal(err)
 	}
-	run(t, isolated, "INSERT INTO "+isolated.table("tenant_migrations")+" (signature) VALUES ('create_old_tables')")
+	run(t, isolated, "INSERT INTO "+isolated.table("core_scoped_migrations")+" (signature) VALUES ('create_old_tables')")
 
 	counts, err := m.ModuleRows(ctx, "shared", 0, retiredNames)
 	if err != nil || !maps.Equal(counts, map[string]int64{"old_lists": 3, "old_items": 3}) {
@@ -103,7 +103,7 @@ func purgeScenario(t *testing.T, m *Manager, shared, isolated connection, ctx co
 	if !hasTable(t, shared, "notes") || len(signatures(t, shared)) == 0 {
 		t.Fatal("the purge reached registered tables or their history")
 	}
-	if err := m.Migrate(ctx, "shared"); err != nil {
+	if err := m.Prepare(ctx, "shared"); err != nil {
 		t.Fatal(err)
 	}
 	if counts, err := m.ModuleRows(ctx, "shared", 0, retiredNames); err != nil || len(counts) != 0 {
@@ -128,7 +128,7 @@ func purgeScenario(t *testing.T, m *Manager, shared, isolated connection, ctx co
 	if hasTable(t, isolated, "old_lists") || slices.Contains(signatures(t, isolated), "create_old_tables") {
 		t.Fatal("the isolated store kept purged tables or history")
 	}
-	if err := m.Migrate(ctx, "isolated"); err != nil {
+	if err := m.Prepare(ctx, "isolated"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -160,7 +160,7 @@ func TestPurgeRefusesTablesThatAreNotTenantData(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, tables := range map[string][]string{
-		"declared landlord table": {"job_runs"}, "provider landlord table": {"identity_accounts"}, "reserved table": {"tenants"}, "migration history": {"tenant_migrations"},
+		"declared landlord table": {"job_runs"}, "provider landlord table": {"identity_accounts"}, "reserved table": {"tenants"}, "migration history": {"core_scoped_migrations"},
 		"unknown table": {"stray_rows"}, "not an identifier": {`old_lists"; DROP TABLE notes; --`}, "listed twice": {"old_lists", "old_lists"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -209,7 +209,7 @@ func TestPurgeOfRegisteredTablesIsUndoneByMigrate(t *testing.T) {
 	if hasTable(t, shared, "notes") || slices.Contains(signatures(t, shared), "create_notes") {
 		t.Fatal("the registered table or its history survived")
 	}
-	if err := f.manager.Migrate(ctx, "shared"); err != nil {
+	if err := f.manager.Prepare(ctx, "shared"); err != nil {
 		t.Fatal(err)
 	}
 	if !hasTable(t, shared, "notes") || count(t, f.manager, 1, "shared", "notes") != 0 {

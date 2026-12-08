@@ -257,7 +257,7 @@ func (a *Administration) Create(ctx context.Context, in TenantInput) (*domain.Te
 		return nil, err
 	}
 	connection := a.manage.storage.SharedConnection()
-	if err = a.manage.storage.Migrate(ctx, connection); err != nil {
+	if err = a.manage.storage.Prepare(ctx, connection); err != nil {
 		return nil, err
 	}
 	tenant, err := a.repo.CreateTenant(ctx, in, connection)

@@ -3,12 +3,10 @@ package usecases
 import (
 	"context"
 	"errors"
-	"reflect"
-	"testing"
-
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
+	"reflect"
+	"testing"
 )
 
 // summaryRepository serves the same tenants through the one-at-a-time
@@ -102,7 +100,7 @@ func TestLicencesAndDirectoryNamesComeFromOneBatch(t *testing.T) {
 	if err != nil || repo.batch != 1 || repo.domainCalls != 0 {
 		t.Fatalf("%v batch %d domains %d", err, repo.batch, repo.domainCalls)
 	}
-	want := corecontracts.TenantLicence{TenantID: 1, Name: "North", Slug: "north", Status: domain.StatusActive, TierCode: "gold", Licence: domain.LicenseActive}
+	want := contracts.TenantLicence{TenantID: 1, Name: "North", Slug: "north", Status: domain.StatusActive, TierCode: "gold", Licence: domain.LicenseActive}
 	if len(licences) != 2 || !reflect.DeepEqual(licences[1], want) || licences[2].Licence != domain.LicenseTrial {
 		t.Fatalf("licences %+v", licences)
 	}

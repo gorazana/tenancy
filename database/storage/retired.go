@@ -6,13 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	coredatabase "github.com/gorazana/core/database"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	"io"
 	"slices"
 	"strconv"
 	"strings"
-
-	corecontracts "github.com/gorazana/core/contracts"
-	coredatabase "github.com/gorazana/core/database"
 )
 
 // DeclareRetired names tenant tables that removed modules left behind
@@ -114,8 +113,8 @@ func (c connection) hasTableOn(ctx context.Context, q querier, name string) (boo
 
 // retiredTablesOn describes the retired tables this store holds, in declared
 // order (parents first), with the columns and primary key it observes.
-func (m *Manager) retiredTablesOn(ctx context.Context, q querier, c connection) ([]corecontracts.TenantTableDefinition, error) {
-	var out []corecontracts.TenantTableDefinition
+func (m *Manager) retiredTablesOn(ctx context.Context, q querier, c connection) ([]tenancycontracts.TenantTableDefinition, error) {
+	var out []tenancycontracts.TenantTableDefinition
 	for _, name := range m.retired {
 		present, err := c.hasTableOn(ctx, q, name)
 		if err != nil {
@@ -138,7 +137,7 @@ func (m *Manager) retiredTablesOn(ctx context.Context, q querier, c connection) 
 // module; modules are recorded by key, and a removed module may reference
 // another removed module's table. Declared order breaks ties, and is the
 // fallback for tables that reference each other in a cycle.
-func (c connection) parentsFirst(ctx context.Context, q querier, tables []corecontracts.TenantTableDefinition) ([]corecontracts.TenantTableDefinition, error) {
+func (c connection) parentsFirst(ctx context.Context, q querier, tables []tenancycontracts.TenantTableDefinition) ([]tenancycontracts.TenantTableDefinition, error) {
 	if len(tables) < 2 {
 		return tables, nil
 	}
@@ -159,7 +158,7 @@ func (c connection) parentsFirst(ctx context.Context, q querier, tables []coreco
 		}
 	}
 	placed := map[string]bool{}
-	ordered := make([]corecontracts.TenantTableDefinition, 0, len(tables))
+	ordered := make([]tenancycontracts.TenantTableDefinition, 0, len(tables))
 	for len(ordered) < len(tables) {
 		progressed := false
 		for _, table := range tables {
@@ -210,8 +209,8 @@ func (c connection) referencedOn(ctx context.Context, q querier, name string) ([
 	return out, rows.Err()
 }
 
-func (c connection) retiredDefinition(ctx context.Context, q querier, name string) (corecontracts.TenantTableDefinition, error) {
-	table := corecontracts.TenantTableDefinition{Name: name, Retired: true}
+func (c connection) retiredDefinition(ctx context.Context, q querier, name string) (tenancycontracts.TenantTableDefinition, error) {
+	table := tenancycontracts.TenantTableDefinition{Name: name, Retired: true}
 	columns, err := c.columnNamesOn(ctx, q, c.config.Prefix+name)
 	if err != nil {
 		return table, err
@@ -236,7 +235,7 @@ func (c connection) retiredDefinition(ctx context.Context, q querier, name strin
 	if recordable {
 		table.Engine = c.config.Driver
 		for _, column := range stored {
-			table.ColumnTypes = append(table.ColumnTypes, corecontracts.TenantColumnType{Name: column.name, Type: coredatabase.NormalizeColumnType(column.kind), NotNull: column.notNull})
+			table.ColumnTypes = append(table.ColumnTypes, tenancycontracts.TenantColumnType{Name: column.name, Type: coredatabase.NormalizeColumnType(column.kind), NotNull: column.notNull})
 		}
 	}
 	return table, validRetiredDefinition(table)
@@ -245,7 +244,7 @@ func (c connection) retiredDefinition(ctx context.Context, q querier, name strin
 // recordedColumns returns the column types a definition recorded for this
 // engine, in the definition's column order. ok is false when it recorded
 // none, or recorded them on another engine.
-func recordedColumns(table corecontracts.TenantTableDefinition, driver string) ([]opaqueColumn, bool) {
+func recordedColumns(table tenancycontracts.TenantTableDefinition, driver string) ([]opaqueColumn, bool) {
 	if table.Engine != driver || len(table.ColumnTypes) != len(table.Columns) {
 		return nil, false
 	}
@@ -398,7 +397,7 @@ func (c connection) isRetainedCopy(ctx context.Context, q querier, name string) 
 
 // validRetiredDefinition is the shape every carried retired table needs,
 // whether a store or an archive describes it.
-func validRetiredDefinition(table corecontracts.TenantTableDefinition) error {
+func validRetiredDefinition(table tenancycontracts.TenantTableDefinition) error {
 	columns := map[string]bool{}
 	for _, column := range table.Columns {
 		if !identifier.MatchString(column) || columns[column] {
@@ -426,7 +425,7 @@ func validRetiredDefinition(table corecontracts.TenantTableDefinition) error {
 // store: the registered tables, then the retired tables it holds. Deleting
 // runs over it in reverse, so retired children go before their parents and
 // before any registered table they reference.
-func (m *Manager) carriedOn(ctx context.Context, q querier, c connection) ([]corecontracts.TenantTableDefinition, error) {
+func (m *Manager) carriedOn(ctx context.Context, q querier, c connection) ([]tenancycontracts.TenantTableDefinition, error) {
 	retired, err := m.retiredTablesOn(ctx, q, c)
 	if err != nil {
 		return nil, err
@@ -438,11 +437,11 @@ func (m *Manager) carriedOn(ctx context.Context, q querier, c connection) ([]cor
 	return append(active, retired...), nil
 }
 
-func (m *Manager) carried(ctx context.Context, c connection) ([]corecontracts.TenantTableDefinition, error) {
+func (m *Manager) carried(ctx context.Context, c connection) ([]tenancycontracts.TenantTableDefinition, error) {
 	return m.carriedOn(ctx, c.pool, c)
 }
 
-func sameColumns(a, b corecontracts.TenantTableDefinition) bool {
+func sameColumns(a, b tenancycontracts.TenantTableDefinition) bool {
 	if len(a.Columns) != len(b.Columns) {
 		return false
 	}
@@ -502,7 +501,7 @@ func (c connection) opaqueColumnsOn(ctx context.Context, q querier, name string)
 
 // createOpaque creates a data-only copy of a retired table inside tx and
 // records it. Both statements roll back with the caller's transaction.
-func createOpaque(ctx context.Context, tx *sql.Tx, c connection, table corecontracts.TenantTableDefinition, columns []opaqueColumn) error {
+func createOpaque(ctx context.Context, tx *sql.Tx, c connection, table tenancycontracts.TenantTableDefinition, columns []opaqueColumn) error {
 	if err := validRetiredDefinition(table); err != nil {
 		return err
 	}
@@ -580,7 +579,7 @@ var errOpaqueKinds = errors.New("a retained copy cannot be created from these va
 // PostgreSQL needs a type, so such a column becomes text there, and a later
 // organisation whose values are not text is refused by the type check
 // rather than converted.
-func inferOpaque(ctx context.Context, source corecontracts.TenantRestoreSource, table corecontracts.TenantTableDefinition, driver string) ([]opaqueColumn, int64, error) {
+func inferOpaque(ctx context.Context, source tenancycontracts.TenantRestoreSource, table tenancycontracts.TenantTableDefinition, driver string) ([]opaqueColumn, int64, error) {
 	stream, err := source.OpenTable(ctx, table.Name)
 	if err != nil {
 		return nil, 0, err
@@ -596,7 +595,7 @@ func inferOpaque(ctx context.Context, source corecontracts.TenantRestoreSource, 
 		if err := ctx.Err(); err != nil {
 			return nil, 0, err
 		}
-		var row []corecontracts.TenantSnapshotValue
+		var row []tenancycontracts.TenantSnapshotValue
 		err := decoder.Decode(&row)
 		if err == io.EOF {
 			break

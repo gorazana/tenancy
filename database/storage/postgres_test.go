@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	corecontracts "github.com/gorazana/core/contracts"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	"os"
 	"strings"
 	"testing"
@@ -48,7 +48,7 @@ func TestPostgreSQLTenantStorage(t *testing.T) {
 	for name, selected := range connections {
 		cfg.values["database.connections."+name+".schema"] = selected.configuration.Schema
 	}
-	tables := []corecontracts.TenantTableDefinition{
+	tables := []tenancycontracts.TenantTableDefinition{
 		{Name: "notes", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"tenant_id", "id"}},
 		{Name: "children", Columns: []string{"tenant_id", "id", "note_id"}, PrimaryKey: []string{"tenant_id", "id"}},
 		{Name: "serial_keys", Columns: []string{"tenant_id", "id", "value"}, PrimaryKey: []string{"id"}},
@@ -78,7 +78,7 @@ func TestPostgreSQLTenantStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"shared", "isolated", "alias"} {
-		if err := manager.Migrate(ctx, name); err != nil {
+		if err := manager.Prepare(ctx, name); err != nil {
 			t.Fatal(err)
 		}
 	}

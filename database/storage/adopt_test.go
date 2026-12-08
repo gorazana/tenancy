@@ -28,7 +28,7 @@ func TestMigrateRebuildsADataOnlyCopyAsTheRealTable(t *testing.T) {
 	isolated := scoped(t, f.manager, "isolated")
 	copyNotes(t, isolated, "")
 	before := f.calls[isolated.config.Database]
-	if err := f.manager.Migrate(ctx, "isolated"); err != nil {
+	if err := f.manager.Prepare(ctx, "isolated"); err != nil {
 		t.Fatal(err)
 	}
 	if f.calls[isolated.config.Database] != before+1 {
@@ -50,7 +50,7 @@ func TestMigrateRebuildsADataOnlyCopyAsTheRealTable(t *testing.T) {
 		t.Fatalf("copy record left behind: %v %v", copies, err)
 	}
 	// Idempotent: nothing more to adopt.
-	if err := f.manager.Migrate(ctx, "isolated"); err != nil || f.calls[isolated.config.Database] != before+1 {
+	if err := f.manager.Prepare(ctx, "isolated"); err != nil || f.calls[isolated.config.Database] != before+1 {
 		t.Fatalf("second migrate: %v", err)
 	}
 }
@@ -61,7 +61,7 @@ func TestMigrateRefusesRetainedRowsThatDoNotFit(t *testing.T) {
 	isolated := scoped(t, f.manager, "isolated")
 	copyNotes(t, isolated, ",legacy_flag INTEGER")
 	for range 2 {
-		err := f.manager.Migrate(ctx, "isolated")
+		err := f.manager.Prepare(ctx, "isolated")
 		if err == nil || !strings.Contains(err.Error(), "do not fit") || !strings.Contains(err.Error(), "legacy_flag") || !strings.Contains(err.Error(), "notes__retained") {
 			t.Fatalf("rows that do not fit were accepted: %v", err)
 		}
@@ -71,7 +71,7 @@ func TestMigrateRefusesRetainedRowsThatDoNotFit(t *testing.T) {
 	}
 	// Once the operator resolves it, the next run completes the adoption.
 	run(t, isolated, "ALTER TABLE notes__retained DROP COLUMN legacy_flag")
-	if err := f.manager.Migrate(ctx, "isolated"); err != nil {
+	if err := f.manager.Prepare(ctx, "isolated"); err != nil {
 		t.Fatal(err)
 	}
 	if got := rowsOf(t, isolated, "notes", 1, "value"); !slices.Equal(got, []string{"kept"}) || hasTable(t, isolated, "notes__retained") {
@@ -89,7 +89,7 @@ func TestMigrateRebuildsADataOnlyCopyOnPostgreSQL(t *testing.T) {
 	run(t, isolated, "CREATE TABLE IF NOT EXISTS "+isolated.table(retainedCopies)+" (name VARCHAR(255) PRIMARY KEY)")
 	run(t, isolated, "INSERT INTO "+isolated.table(retainedCopies)+" (name) VALUES ('notes')")
 	run(t, isolated, "INSERT INTO "+isolated.table("notes")+" (tenant_id,id,value) VALUES (1,1,'kept'),(2,1,'other organisation')")
-	if err := manager.Migrate(ctx, "isolated"); err != nil {
+	if err := manager.Prepare(ctx, "isolated"); err != nil {
 		t.Fatal(err)
 	}
 	var kind, constraint string
@@ -132,7 +132,7 @@ func TestAdoptionConvertsCopyTypesOnPostgreSQL(t *testing.T) {
 	}
 
 	setup("(1,1,'kept',NULL,NULL,NULL),(1,2,'full','42','{\"k\": 1}','8f2b6c1e-0d5a-4c1b-9a0e-3f1b2c3d4e5f')")
-	if err := manager.Migrate(ctx, "isolated"); err != nil {
+	if err := manager.Prepare(ctx, "isolated"); err != nil {
 		t.Fatal(err)
 	}
 	if got := rowsOf(t, isolated, "notes", 1, "id", "owner_id", "meta::text", "ref::text"); !slices.Equal(got, []string{"1|<null>|<null>|<null>", "2|42|{\"k\": 1}|8f2b6c1e-0d5a-4c1b-9a0e-3f1b2c3d4e5f"}) {
@@ -150,7 +150,7 @@ func TestAdoptionConvertsCopyTypesOnPostgreSQL(t *testing.T) {
 	} {
 		run(t, isolated, "DELETE FROM "+isolated.table("notes"))
 		setup(row)
-		if err := manager.Migrate(ctx, "isolated"); err == nil || !strings.Contains(err.Error(), "do not fit") || !hasTable(t, isolated, "notes__retained") {
+		if err := manager.Prepare(ctx, "isolated"); err == nil || !strings.Contains(err.Error(), "do not fit") || !hasTable(t, isolated, "notes__retained") {
 			t.Fatalf("%s: a value that does not fit was accepted: %v", name, err)
 		}
 		if got := rowsOf(t, isolated, "notes", 1, "id"); len(got) != 0 {
@@ -167,7 +167,7 @@ func TestRemovedAgainAfterAStoppedAdoption(t *testing.T) {
 	ctx := context.Background()
 	isolated := scoped(t, f.manager, "isolated")
 	copyNotes(t, isolated, ",legacy_flag INTEGER")
-	if err := f.manager.Migrate(ctx, "isolated"); err == nil || !hasTable(t, isolated, "notes__retained") {
+	if err := f.manager.Prepare(ctx, "isolated"); err == nil || !hasTable(t, isolated, "notes__retained") {
 		t.Fatalf("the adoption did not stop: %v", err)
 	}
 	if err := f.manager.verifyRegistry(ctx, isolated); err == nil || !strings.Contains(err.Error(), "run tenant:migrate to finish or undo it") {
@@ -181,7 +181,7 @@ func TestRemovedAgainAfterAStoppedAdoption(t *testing.T) {
 	if err := removed.DeclareRetired("notes"); err != nil {
 		t.Fatal(err)
 	}
-	if err := removed.Migrate(ctx, "isolated"); err != nil {
+	if err := removed.Prepare(ctx, "isolated"); err != nil {
 		t.Fatal(err)
 	}
 	if hasTable(t, isolated, "notes__retained") || len(rowsOf(t, isolated, "notes", 1, "id", "legacy_flag")) != 1 {

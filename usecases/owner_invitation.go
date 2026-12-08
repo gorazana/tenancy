@@ -86,7 +86,7 @@ func (a *OwnerInvitation) Invite(ctx context.Context, id uint, name, email strin
 	if err := tenant.CheckAccessAt(time.Now()); err != nil {
 		return 0, err
 	}
-	if err := a.storage.Migrate(ctx, tenant.Connection); err != nil {
+	if err := a.storage.Prepare(ctx, tenant.Connection); err != nil {
 		return 0, err
 	}
 	owner, err := accounts.Invite(tenantScope(ctx, tenant), security.Invitation{Name: name, Email: email, Owner: true})

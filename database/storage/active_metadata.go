@@ -3,15 +3,14 @@ package storage
 import (
 	"context"
 	"fmt"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	"strings"
-
-	corecontracts "github.com/gorazana/core/contracts"
 )
 
 // activeTable obtains the selected store's own metadata, never declarations
 // or a cached definition from a different physical store.
-func (m *Manager) activeTable(ctx context.Context, c connection, name string) (corecontracts.TenantTableDefinition, error) {
-	table := corecontracts.TenantTableDefinition{Name: name}
+func (m *Manager) activeTable(ctx context.Context, c connection, name string) (tenancycontracts.TenantTableDefinition, error) {
+	table := tenancycontracts.TenantTableDefinition{Name: name}
 	if err := ctx.Err(); err != nil {
 		return table, err
 	}
@@ -62,8 +61,8 @@ func (m *Manager) activeTable(ctx context.Context, c connection, name string) (c
 	return table, nil
 }
 
-func (m *Manager) activeTables(ctx context.Context, c connection) ([]corecontracts.TenantTableDefinition, error) {
-	tables := make([]corecontracts.TenantTableDefinition, 0, len(m.tables))
+func (m *Manager) activeTables(ctx context.Context, c connection) ([]tenancycontracts.TenantTableDefinition, error) {
+	tables := make([]tenancycontracts.TenantTableDefinition, 0, len(m.tables))
 	for _, name := range m.tables {
 		table, err := m.activeTable(ctx, c, name)
 		if err != nil {

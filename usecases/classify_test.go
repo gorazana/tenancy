@@ -5,7 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	securityfake "github.com/gorazana/core/contracts/security/fake"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -38,39 +39,36 @@ func (l failingLocks) Acquire(ctx context.Context, _ string, _ bool) (context.Co
 	return ctx, func() {}, nil
 }
 
-// MAINT-010: a database or lock failure keeps its cause and is never
-// reported as an unavailable (skippable) tenant or an unknown host; a
-// tenant's own state still is.
+// MAINT-010: a database or lock failure keeps its cause and is Unavailable,
+// never NotFound or Forbidden; a tenant's own state has its own kind.
 func TestTenantEntryKeepsInfrastructureFailures(t *testing.T) {
 	active := &domain.Tenant{ID: 7, Connection: "shared", Status: domain.StatusActive}
 	suspended := &domain.Tenant{ID: 7, Connection: "shared", Status: domain.StatusSuspended}
 	moving := &domain.Tenant{ID: 7, Connection: "shared", Status: domain.StatusMoving}
 	for name, tc := range map[string]struct {
-		repo        *failingTenants
-		locks       failingLocks
-		unavailable bool
-		cause       error
+		repo  *failingTenants
+		locks failingLocks
+		kind  errs.Kind
+		cause error
 	}{
-		"lookup outage": {repo: &failingTenants{err: errOutage}, cause: errOutage},
-		"lock outage":   {repo: &failingTenants{tenant: active}, locks: failingLocks{err: errOutage}, cause: errOutage},
-		"unknown":       {repo: &failingTenants{err: domain.ErrNotFound}, unavailable: true, cause: domain.ErrNotFound},
-		"suspended":     {repo: &failingTenants{tenant: suspended}, unavailable: true, cause: domain.ErrForbidden},
-		"moving":        {repo: &failingTenants{tenant: moving}, unavailable: true, cause: domain.ErrBusy},
+		"lookup outage": {repo: &failingTenants{err: errOutage}, kind: errs.Unavailable, cause: errOutage},
+		"lock outage":   {repo: &failingTenants{tenant: active}, locks: failingLocks{err: errOutage}, kind: errs.Unavailable, cause: errOutage},
+		"unknown":       {repo: &failingTenants{err: domain.ErrNotFound}, kind: errs.NotFound, cause: domain.ErrNotFound},
+		"suspended":     {repo: &failingTenants{tenant: suspended}, kind: errs.Forbidden, cause: domain.ErrForbidden},
+		"moving":        {repo: &failingTenants{tenant: moving}, kind: errs.Unavailable, cause: domain.ErrBusy},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := NewOperations(NewResolve(tc.repo, tc.locks), tc.repo).EnterTenant(context.Background(), 7)
-			if !errors.Is(err, tc.cause) {
-				t.Fatalf("EnterTenant lost the cause: %v", err)
+			tenants := NewTenants(NewResolve(tc.repo, tc.locks), tc.repo, nil, func() string { return ModeMulti }, func() uint { return 0 })
+			_, _, err := tenants.Enter(context.Background(), 7)
+			if !errors.Is(err, tc.cause) || errs.KindOf(err) != tc.kind {
+				t.Fatalf("Enter = %v (kind %v); want cause %v, kind %v", err, errs.KindOf(err), tc.cause, tc.kind)
 			}
-			if errors.Is(err, corecontracts.ErrTenantUnavailable) != tc.unavailable {
-				t.Fatalf("EnterTenant = %v, unavailable want %v", err, tc.unavailable)
-			}
-			if tc.unavailable {
+			if tc.repo.err != errOutage {
 				return
 			}
-			_, _, _, err = NewResolve(tc.repo, tc.locks).EnterHost(context.Background(), "org.example.test")
-			if !errors.Is(err, errOutage) || errors.Is(err, domain.ErrNotFound) {
-				t.Fatalf("EnterHost = %v, want the outage, not an unknown host", err)
+			_, err = tenants.Resolve(context.Background(), &securityfake.Request{HostName: "org.example.test"})
+			if !errors.Is(err, errOutage) || errs.KindOf(err) != errs.Unavailable {
+				t.Fatalf("Resolve = %v, want the outage as Unavailable, not an unknown host", err)
 			}
 		})
 	}

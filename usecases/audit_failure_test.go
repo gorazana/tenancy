@@ -87,7 +87,7 @@ func (r *auditCreateRepository) Create(context.Context, string, string, string, 
 type auditCreateStorage struct{ contracts.Storage }
 
 func (auditCreateStorage) SharedConnection() string              { return "synthetic_shared" }
-func (auditCreateStorage) Migrate(context.Context, string) error { return nil }
+func (auditCreateStorage) Prepare(context.Context, string) error { return nil }
 
 func TestManageCreateKeepsCreatedTenantWhenAuditAppendFails(t *testing.T) {
 	created := &domain.Tenant{ID: 7, Name: "Synthetic tenant"}

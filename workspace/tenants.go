@@ -10,6 +10,7 @@ import (
 
 	contractshttp "github.com/goravel/framework/contracts/http"
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/errs"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/http/middleware"
@@ -46,7 +47,7 @@ func (s *Tenants) ForUser(ctx context.Context, userID uint) ([]corecontracts.Wor
 		return []corecontracts.WorkspaceTenant{{ID: tenant.ID, Name: tenant.Name, Current: true}}, nil
 	}
 	if !s.origin.Valid() {
-		return nil, corecontracts.ErrTenantUnavailable
+		return nil, errs.New(errs.Unavailable, "tenancy.urls.unavailable", "core.errors.unavailable")
 	}
 	memberships, err := s.manage.ListForUser(ctx, userID)
 	if err != nil {

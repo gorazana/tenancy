@@ -2,10 +2,10 @@ package providers
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	coretenancy "github.com/gorazana/core/contracts/tenancy"
 	coredatabase "github.com/gorazana/core/database"
 	tenancyconfig "github.com/gorazana/tenancy/config"
@@ -17,27 +17,27 @@ import (
 	"github.com/goravel/framework/contracts/foundation"
 )
 
-// TenancyOperationsProvider binds the core TenantOperations port so other
-// modules' jobs and commands can enter a tenant without importing tenancy,
-// and TenantLicensing so a commercial module can move licence windows.
+// TenancyOperationsProvider binds Tenancy's own ports for other modules:
+// restores, snapshots, purges, licensing (a commercial module moves licence
+// windows), tenant URLs and the platform site.
 type TenancyOperationsProvider struct{}
 
 func (*TenancyOperationsProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
-		Bindings:     []string{corecontracts.TenantRestoresBinding, corecontracts.TenantSnapshotsBinding, coretenancy.StorePurgesBinding, corecontracts.TenantOperationsBinding, corecontracts.TenantLicensingBinding, corecontracts.TenantURLsBinding, corecontracts.PlatformSiteTenantsBinding},
+		Bindings:     []string{contracts.TenantRestoresBinding, contracts.TenantSnapshotsBinding, coretenancy.StorePurgesBinding, contracts.TenantLicensingBinding, contracts.TenantURLsBinding, contracts.PlatformSiteTenantsBinding},
 		Dependencies: []string{ResolveBinding, contracts.RepositoryBinding, AdministrationBinding, binding.Config},
 	}
 }
 
 func (*TenancyOperationsProvider) Register(app foundation.Application) {
-	app.Singleton(corecontracts.TenantRestoresBinding, func(app foundation.Application) (any, error) {
+	app.Singleton(contracts.TenantRestoresBinding, func(app foundation.Application) (any, error) {
 		repo, manager, locks, err := dependencies(app)
 		if err != nil {
 			return nil, err
 		}
 		return usecases.Restores{Tenants: repo, Metadata: repo.(contracts.RestoreMetadata), Claims: repo.(contracts.RestoreClaims), Storage: manager, Locks: locks, SingleDeployment: tenancyconfig.OrganisationMode() != "multi", DefaultOrganisation: tenancyconfig.DefaultOrganisation()}, nil
 	})
-	app.Singleton(corecontracts.TenantSnapshotsBinding, func(app foundation.Application) (any, error) {
+	app.Singleton(contracts.TenantSnapshotsBinding, func(app foundation.Application) (any, error) {
 		repo, manager, locks, err := dependencies(app)
 		if err != nil {
 			return nil, err
@@ -74,29 +74,18 @@ func (*TenancyOperationsProvider) Register(app foundation.Application) {
 		}
 		return purges, nil
 	})
-	app.Singleton(corecontracts.TenantURLsBinding, func(app foundation.Application) (any, error) {
+	app.Singleton(contracts.TenantURLsBinding, func(app foundation.Application) (any, error) {
 		tenants, err := makeService[contracts.Repository](app, contracts.RepositoryBinding)
 		if err != nil {
 			return nil, err
 		}
 		metadata, ok := tenants.(contracts.AdministrationRepository)
 		if !ok {
-			return nil, corecontracts.ErrTenantUnavailable
+			return nil, &BindingTypeError{Binding: contracts.RepositoryBinding, Expected: "contracts.AdministrationRepository", Actual: fmt.Sprintf("%T", tenants)}
 		}
 		return usecases.NewURLs(metadata, publicOriginConfig(app)), nil
 	})
-	app.Singleton(corecontracts.TenantOperationsBinding, func(app foundation.Application) (any, error) {
-		resolve, err := makeService[*usecases.Resolve](app, ResolveBinding)
-		if err != nil {
-			return nil, err
-		}
-		tenants, err := makeService[contracts.Repository](app, contracts.RepositoryBinding)
-		if err != nil {
-			return nil, err
-		}
-		return usecases.NewOperations(resolve, tenants), nil
-	})
-	app.Singleton(corecontracts.PlatformSiteTenantsBinding, func(app foundation.Application) (any, error) {
+	app.Singleton(contracts.PlatformSiteTenantsBinding, func(app foundation.Application) (any, error) {
 		admin, err := makeService[*usecases.Administration](app, AdministrationBinding)
 		if err != nil {
 			return nil, err
@@ -107,15 +96,15 @@ func (*TenancyOperationsProvider) Register(app foundation.Application) {
 		}
 		purposes, ok := tenants.(contracts.PurposeTenants)
 		if !ok {
-			return nil, corecontracts.ErrTenantUnavailable
+			return nil, &BindingTypeError{Binding: contracts.RepositoryBinding, Expected: "contracts.PurposeTenants", Actual: fmt.Sprintf("%T", tenants)}
 		}
-		resolve, err := makeService[*usecases.Resolve](app, ResolveBinding)
+		entered, err := newTenants(app)
 		if err != nil {
 			return nil, err
 		}
-		return usecases.NewPlatformSite(admin, purposes, usecases.NewOperations(resolve, tenants)), nil
+		return usecases.NewPlatformSite(admin, purposes, entered), nil
 	})
-	app.Singleton(corecontracts.TenantLicensingBinding, func(app foundation.Application) (any, error) {
+	app.Singleton(contracts.TenantLicensingBinding, func(app foundation.Application) (any, error) {
 		admin, err := makeService[*usecases.Administration](app, AdministrationBinding)
 		if err != nil {
 			return nil, err

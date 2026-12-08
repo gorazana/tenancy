@@ -16,7 +16,7 @@ import (
 // restore holds them in a data-only copy (retired.go): the columns and
 // primary key, without defaults, indexes or foreign keys. When the module is
 // added again its tables are registered once more, and its idempotent
-// migration would accept the copy as the table. Migrate rebuilds it instead:
+// migration would accept the copy as the table. Prepare rebuilds it instead:
 //
 //  1. the copy is renamed aside (<table>__retained) and its record removed;
 //  2. the module's migrations run again for the adopted tables, creating the
@@ -26,7 +26,7 @@ import (
 //
 // Rows that do not fit (a column the real table lacks, a value its types or
 // constraints refuse) stop step 3: the transaction rolls back, the rows stay
-// in the aside copy and Migrate reports it. Every step can be run again; an
+// in the aside copy and Prepare reports it. Every step can be run again; an
 // aside copy found later resumes the adoption at step 2.
 const retainedAside = "__retained"
 

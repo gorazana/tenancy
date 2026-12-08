@@ -18,7 +18,8 @@ import (
 func (p *TenancyProvider) registerLifecycle(app foundation.Application) {
 	registrar := module.For(app, "tenancy")
 	coredatabase.Migrations.Add(registrar, &migrations.CreateLandlordTenancyTables{}, &migrations.AddLandlordAdministrationMetadata{}, &migrations.CreateTenantProfiles{}, &migrations.CreateTenantDatabases{}, &migrations.AddTenantDatabaseServers{}, &migrations.AddTenantPrimaryDomains{}, &migrations.CreateTenantRestoreClaims{}, &migrations.AddTenantPurpose{}, &migrations.DetachLandlordAccounts{}, &migrations.RenameProfileWorkspace{})
-	coredatabase.ScopedMigrations.Add(registrar, coredatabase.ScopedMigration{Signature: "20261205000100_rename_member_profile_workspace", Up: scopedmigrations.RenameProfileWorkspace})
+	coredatabase.ScopedMigrations.Add(registrar, coredatabase.ScopedMigration{Signature: "20261205000100_rename_member_profile_workspace", Up: scopedmigrations.RenameProfileWorkspace},
+		coredatabase.ScopedMigration{Signature: "20261208000000_drop_tenant_migrations", Up: scopedmigrations.DropTenantMigrations})
 	coreconsole.Commands.Add(registrar, &console.Migrate{}, &console.Transfer{}, &console.Databases{}, &console.Create{}, &console.Permissions{})
 	pipeline.Routes.Add(registrar, p.Routes...)
 	audit.Types.Add(registrar, usecases.AuditTypes...)

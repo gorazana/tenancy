@@ -19,6 +19,7 @@ import (
 	"github.com/goravel/framework/contracts/database/driver"
 	"github.com/goravel/framework/contracts/database/orm"
 	"github.com/goravel/framework/contracts/database/schema"
+	coretenancy "github.com/gorazana/core/contracts/tenancy"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/module"
@@ -61,7 +62,26 @@ type Manager struct {
 	defaultName string
 	// tune replaces tenantPool.apply in tests; nil means the default.
 	tune func(name string, db poolSetter)
+	// scoped is core's scoped-migration runner for one store
+	// (database.MigrateScoped, ADR-23 R48); SetScopedMigrator installs it.
+	scoped ScopedMigrator
 }
+
+// ScopedMigrator applies the registered scoped migrations a store does not
+// record yet (core's database.MigrateScoped bound to the application).
+type ScopedMigrator func(ctx context.Context, store coretenancy.Store) error
+
+// SetScopedMigrator installs core's runner; without one Prepare fails.
+func (m *Manager) SetScopedMigrator(migrate ScopedMigrator) { m.scoped = migrate }
+
+// testScopedMigrator gives a manager built by a test its runner (a seam for
+// tests, nil in production: the provider installs core's).
+var testScopedMigrator func(*Manager) ScopedMigrator
+
+// scopedMigrations is the store-level table core's runner records applied
+// scoped migrations in (ADR-23 R48). It has no tenant_id: it describes the
+// store, not a tenant, so it is never carried as tenant data.
+const scopedMigrations = "core_scoped_migrations"
 
 type connection struct {
 	pool   *sql.DB
@@ -85,7 +105,7 @@ var connectionName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 // Reserved names belong to the landlord or the framework, never a tenant store.
 var reserved = map[string]bool{
 	"sessions":   true,
-	"migrations": true, "tenant_migrations": true, "tenant_storage_identity": true, "tenant_retained_copies": true, "jobs": true, "failed_jobs": true, "job_batches": true,
+	"migrations": true, scopedMigrations: true, "tenant_storage_identity": true, "tenant_retained_copies": true, "jobs": true, "failed_jobs": true, "job_batches": true,
 	"tenants": true, "tenant_domains": true, "tenant_restore_claims": true,
 	"tenant_landlord_access": true, "tenant_tiers": true, "tenant_memberships": true, "tenant_users": true, "tenant_transfers": true, "tenant_database_claims": true, "tenant_profiles": true, "tenant_databases": true, "tenant_tier_servers": true,
 }
@@ -132,6 +152,9 @@ func NewManager(database orm.Orm, schemas schema.Schema, cfg config.Config, regi
 	for _, mod := range registry.Modules() {
 		manifest := mod.Manifest()
 		for _, name := range manifest.Storage.Scoped {
+			if name == scopedMigrations && manifest.Key == "core" {
+				continue // store metadata, not tenant data
+			}
 			if !identifier.MatchString(name) || reserved[name] || m.byName[name] != "" || installation[name] != "" {
 				return nil, fmt.Errorf("invalid or duplicate tenant table %q", name)
 			}
@@ -201,6 +224,9 @@ func newManager(database orm.Orm, schemas schema.Schema, cfg config.Config) (*Ma
 		return nil, err
 	}
 	m.locks = locks
+	if testScopedMigrator != nil {
+		m.scoped = testScopedMigrator(m)
+	}
 	return m, nil
 }
 
@@ -304,7 +330,7 @@ func (m *Manager) publishConnections(edit func(map[string]connection)) {
 }
 
 // connection returns a named connection for callers without a request
-// context (Engine, Migrate, Pending, Identity, provisioning, transfers).
+// context (Engine, Prepare, Pending, Identity, provisioning, transfers).
 func (m *Manager) connection(name string) (connection, error) {
 	return m.connectionCtx(context.Background(), name)
 }
@@ -318,8 +344,8 @@ func (m *Manager) connection(name string) (connection, error) {
 // build, including its resolver query; different names build in parallel
 // as far as the manager is concerned. Goravel itself still builds a
 // connection (gorm.Open and Ping) under core/database's LockConnections and
-// its own per-name lock, and facades.TenantDB takes LockConnections on every
-// call, so a slow first PostgreSQL connect (up to connect_timeout) can still
+// its own per-name lock, and database.Scoped opens a store under LockConnections on
+// first use, so a slow first PostgreSQL connect (up to connect_timeout) can still
 // delay other tenants' requests there. That is the remaining limit.
 //
 // A caller waiting for another caller's build stops waiting when ctx ends;
@@ -535,9 +561,17 @@ func columnsSQL(columns []string) string {
 	return strings.Join(out, ",")
 }
 
-// Migrate applies only the explicit tenant registry to the named physical
-// database. It never changes database.default or the process-global Schema.
-func (m *Manager) Migrate(ctx context.Context, name string) error {
+// Prepare makes a store ready for tenant data before it is used (creation,
+// transfer target, restore target, tenant:migrate): it bootstraps the
+// store's durable identity, runs core's scoped-migration runner
+// (database.MigrateScoped, ADR-23 R48) under the store's migration lock,
+// adopts data-only copies of re-added modules (adopt.go) and verifies the
+// table inventory. It never changes database.default or the process-global
+// Schema.
+func (m *Manager) Prepare(ctx context.Context, name string) error {
+	if m.scoped == nil {
+		return errs.New(errs.Unavailable, "tenancy.storage.migrator_missing", "core.errors.unavailable")
+	}
 	c, err := m.connection(name)
 	if err != nil {
 		return err
@@ -558,10 +592,6 @@ func (m *Manager) Migrate(ctx context.Context, name string) error {
 		return err
 	}
 	defer release()
-	_, err = c.pool.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+c.table("tenant_migrations")+" (signature VARCHAR(255) PRIMARY KEY)")
-	if err != nil {
-		return fmt.Errorf("create tenant migration tracking: %w", err)
-	}
 	// A re-added module's data-only copies are rebuilt as real tables, and a
 	// stopped adoption of a module removed again is undone (adopt.go).
 	if err := m.restoreAsides(ctx, c); err != nil {
@@ -571,28 +601,21 @@ func (m *Manager) Migrate(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	if err := m.scoped(ctx, coretenancy.Store{Connection: name, Prefix: c.config.Prefix}); err != nil {
+		return err
+	}
+	// The runner skips recorded signatures; an adopted module's migrations
+	// run again (they are re-runnable) to build its real tables.
 	adoptingOwners := map[string]bool{}
 	for _, table := range adopting {
 		adoptingOwners[m.byName[table]] = true
 	}
 	for _, migration := range m.migrations {
-		var signature string
-		err = c.pool.QueryRowContext(ctx, "SELECT signature FROM "+c.table("tenant_migrations")+" WHERE signature = "+c.placeholder(1), migration.Signature).Scan(&signature)
-		recorded := err == nil
-		if recorded && !adoptingOwners[migration.owner] {
+		if !adoptingOwners[migration.owner] {
 			continue
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
 		}
 		if err := migration.Up(ctx, m.connectionSchema(name)); err != nil {
 			return fmt.Errorf("tenant migration %s: %w", migration.Signature, err)
-		}
-		if recorded {
-			continue
-		}
-		if _, err = c.pool.ExecContext(ctx, "INSERT INTO "+c.table("tenant_migrations")+" (signature) VALUES ("+c.placeholder(1)+")", migration.Signature); err != nil {
-			return err
 		}
 	}
 	if err := m.finishAdoption(ctx, c, adopting); err != nil {
@@ -601,29 +624,48 @@ func (m *Manager) Migrate(ctx context.Context, name string) error {
 	return m.verifyRegistry(ctx, c)
 }
 
-// Pending counts registered tenant migrations not yet applied to a connection.
+// Pending counts registered scoped migrations the store's
+// core_scoped_migrations table does not record (one read of core's table).
 func (m *Manager) Pending(ctx context.Context, name string) (int, error) {
 	c, err := m.connection(name)
 	if err != nil {
 		return 0, err
 	}
-	if !m.connectionSchema(name).HasTable(c.config.Prefix + "tenant_migrations") {
+	present, err := c.hasTableOn(ctx, c.pool, scopedMigrations)
+	if err != nil {
+		return 0, err
+	}
+	if !present {
 		return len(m.migrations), nil
+	}
+	rows, err := c.pool.QueryContext(ctx, "SELECT signature FROM "+c.table(scopedMigrations))
+	if err != nil {
+		return 0, err
+	}
+	recorded := map[string]bool{}
+	for rows.Next() {
+		var signature string
+		if err := rows.Scan(&signature); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		recorded[signature] = true
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return 0, err
 	}
 	pending := 0
 	for _, migration := range m.migrations {
-		var exists bool
-		if err := c.pool.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+c.table("tenant_migrations")+" WHERE signature = "+c.placeholder(1)+")", migration.Signature).Scan(&exists); err != nil {
-			return 0, err
-		}
-		if !exists {
+		if !recorded[migration.Signature] {
 			pending++
 		}
 	}
 	return pending, nil
 }
 
-// Identity is a durable token for one tenant storage namespace. Call Migrate
+// Identity is a durable token for one tenant storage namespace. Call Prepare
 // before claiming a new connection. DNS/DSN aliases share the same token; an
 // offline database clone retaining its token is conservatively rejected too.
 func (m *Manager) Identity(ctx context.Context, name string) (string, error) {

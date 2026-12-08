@@ -29,6 +29,8 @@ func Module() module.Module {
 	catalogue, _ := fs.Sub(lang, "resources/lang")
 	return packageDescriptor{module.New(packageManifest,
 		&providers.TenancyProvider{Catalogue: catalogue, Permissions: Permissions(), Routes: []func(route.Router){routes.Web, routes.Api}},
+		&providers.TenancyStoresProvider{},
+		&providers.TenancyTenantsProvider{},
 		&providers.TenancyOperationsProvider{},
 		&providers.TenancyReadSourcesProvider{},
 		&providers.TenancyDocumentVocabularyProvider{},

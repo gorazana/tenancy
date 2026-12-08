@@ -3,12 +3,10 @@ package storage
 import (
 	"bytes"
 	"context"
-	"strings"
-	"testing"
-
-	corecontracts "github.com/gorazana/core/contracts"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	tenancycontracts "github.com/gorazana/tenancy/contracts"
+	"strings"
+	"testing"
 )
 
 func TestSnapshotIncludesOnlyScopedRowsAndRegisteredColumns(t *testing.T) {
@@ -19,7 +17,7 @@ func TestSnapshotIncludesOnlyScopedRowsAndRegisteredColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx = tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(1)), "shared")
-	err := f.manager.Snapshot(ctx, func(source corecontracts.TenantSnapshotReader) error {
+	err := f.manager.Snapshot(ctx, func(source tenancycontracts.TenantSnapshotReader) error {
 		if len(source.Tables()) != 1 || source.Tables()[0].Name != "notes" {
 			t.Fatal("manifest tables missing")
 		}
@@ -43,7 +41,7 @@ func TestSnapshotIncludesOnlyScopedRowsAndRegisteredColumns(t *testing.T) {
 
 func TestSnapshotRefusesMissingScope(t *testing.T) {
 	f := newFixture(t)
-	if err := f.manager.Snapshot(context.Background(), func(corecontracts.TenantSnapshotReader) error { t.Fatal("called without scope"); return nil }); err == nil {
+	if err := f.manager.Snapshot(context.Background(), func(tenancycontracts.TenantSnapshotReader) error { t.Fatal("called without scope"); return nil }); err == nil {
 		t.Fatal("missing scope accepted")
 	}
 }

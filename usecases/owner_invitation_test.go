@@ -24,7 +24,7 @@ func (l *invitationLock) Acquire(ctx context.Context, _ string, exclusive bool) 
 
 type invitationStorage struct{ contracts.Storage }
 
-func (invitationStorage) Migrate(context.Context, string) error { return nil }
+func (invitationStorage) Prepare(context.Context, string) error { return nil }
 
 type invitationAccounts struct {
 	security.Accounts

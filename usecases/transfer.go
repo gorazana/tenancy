@@ -65,7 +65,7 @@ func (a *Transfer) execute(ctx context.Context, tenantID uint, target string) er
 	} else if tenant.Connection == target {
 		return nil
 	}
-	if err = a.storage.Migrate(ctx, target); err != nil {
+	if err = a.storage.Prepare(ctx, target); err != nil {
 		return fmt.Errorf("prepare tenant destination: %w", err)
 	}
 	targetIdentity, err := a.storage.Identity(ctx, target)

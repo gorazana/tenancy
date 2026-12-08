@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"app/tests/packages/tenancy/feature/fixture"
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	tenancycontracts "github.com/gorazana/tenancy/contracts"
@@ -137,7 +136,7 @@ func TestTenantPrimaryDomain(t *testing.T) {
 	}
 	flag("alpha-first.example.test")
 
-	urls, err := facades.Resolve[corecontracts.TenantURLs](corecontracts.TenantURLsBinding)
+	urls, err := facades.Resolve[tenancycontracts.TenantURLs](tenancycontracts.TenantURLsBinding)
 	if err != nil {
 		t.Fatal(err)
 	}
