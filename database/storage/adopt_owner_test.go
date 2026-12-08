@@ -59,12 +59,18 @@ func TestAdoptionReplaysOnlyOwningModulesMigrationsInOrder(t *testing.T) {
 	if err = c.pool.QueryRowContext(ctx, "SELECT sql FROM sqlite_master WHERE name='a_two'").Scan(&schemaBefore); err != nil {
 		t.Fatal(err)
 	}
-	calls = nil
+	calls, migrateCalls = nil, nil
+	t.Cleanup(func() { migrateCalls = nil })
 	if err = m.Prepare(ctx, "shared"); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(calls, []string{"alpha_one", "alpha_two"}) {
 		t.Fatalf("adoption replay: %v", calls)
+	}
+	// ADR-23 R61.7.3: one runner call, with exactly the adopted module's
+	// signatures to reapply; tenancy calls no Up itself.
+	if len(migrateCalls) != 1 || !slices.Equal(migrateCalls[0].reapply, []string{"alpha_one", "alpha_two"}) {
+		t.Fatalf("runner calls %+v; want one reapplying alpha_one, alpha_two", migrateCalls)
 	}
 	for name, want := range map[string]string{"a_one": "adopt", "a_two": "keep", "b_one": "unrelated"} {
 		var value string

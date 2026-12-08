@@ -95,8 +95,8 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 		// one caller's context (PERF-F15d).
 		// Core runs scoped migrations (ADR-23 R48); Prepare calls it for a
 		// store before tenancy uses it.
-		manager.SetScopedMigrator(func(ctx context.Context, store coretenancy.Store) error {
-			return coredatabase.MigrateScoped(ctx, app, store)
+		manager.SetScopedMigrator(func(ctx context.Context, store coretenancy.Store, reapply ...string) error {
+			return coredatabase.MigrateScoped(ctx, app, store, reapply...)
 		})
 		// Only core writes core_scoped_migrations: a module purge forgets
 		// its signatures through ForgetScoped (ADR-23 R61.3).

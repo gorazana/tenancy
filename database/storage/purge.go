@@ -10,18 +10,23 @@ import (
 	coretenancy "github.com/gorazana/core/contracts/tenancy"
 )
 
-// module:purge removes a module's tenant tables. Only tables this manager
-// knows as tenant data may be named: a registered table (an installed module
-// purged before its removal) or a retired one. A landlord table that shares
-// the database with the shared store can therefore never be reached here.
+// module:purge removes a removed module's tenant tables. Only retired
+// tables may be named (ADR-23 R61.7.2): a registered table belongs to an
+// installed module, which is removed before it is purged. A landlord table
+// that shares the database with the shared store can therefore never be
+// reached here. Core's ForgetScoped refusing a registered signature is the
+// second guard.
 func (m *Manager) purgeTables(names []string) error {
 	seen := map[string]bool{}
 	for _, name := range names {
 		if !identifier.MatchString(name) || reserved[name] || m.landlord[name] || seen[name] {
 			return fmt.Errorf("table %q cannot be purged as tenant data", name)
 		}
-		if _, registered := m.byName[name]; !registered && !m.retiredSet[name] {
-			return fmt.Errorf("table %q is neither a registered nor a retired tenant table", name)
+		if _, registered := m.byName[name]; registered {
+			return fmt.Errorf("table %q belongs to an installed module and cannot be purged", name)
+		}
+		if !m.retiredSet[name] {
+			return fmt.Errorf("table %q is not a retired tenant table", name)
 		}
 		seen[name] = true
 	}
@@ -135,18 +140,23 @@ func (m *Manager) PurgeModuleRows(ctx context.Context, name string, tenantID uin
 
 // DropModuleTables drops the named tables from one store once none of them
 // holds a row of any tenant, children first, together with their data-only
-// copy records, in one transaction. If any table still holds rows nothing is
-// dropped or forgotten and the remaining row counts are returned: a shared
-// table goes only after its last organisation.
+// copy records. If any table still holds rows nothing is dropped and the
+// remaining row counts are returned: a shared table goes only after its last
+// organisation.
 //
-// Once the tables are found empty, and before they are dropped, the module's
-// migration signatures are forgotten through core's database.ForgetScoped
-// (ADR-23 R61.3); tenancy never writes core_scoped_migrations. A failure
-// after that leaves tables whose signatures are forgotten, which the next
-// MigrateScoped repairs by running their re-runnable Ups again.
-//
-// It takes the store's migration lock, as Prepare does, so a concurrent
-// tenant:migrate neither recreates nor reads a half-dropped set.
+// One sequence on every driver, under the store's migration lock (ADR-23
+// R61.7.1): (1) check the tables are empty in a serializable transaction and
+// roll it back, returning the counts if any row remains; (2) with no
+// tenancy transaction open, forget the module's migration signatures through
+// core's database.ForgetScoped (tenancy never writes core_scoped_migrations);
+// (3) check again in a new transaction (tables locked on PostgreSQL) and
+// drop. Rows that appeared between (1) and (3) keep the tables, whose
+// signatures stay forgotten, and their counts are returned without an error;
+// a later purge drops them once the rows are gone. Every interruption ends
+// with tables present or dropped and their signatures forgotten, never a
+// recorded signature without its table (R61.3). Only tables of removed
+// modules are accepted (R61.7.2), so no MigrateScoped records the forgotten
+// signatures again meanwhile.
 func (m *Manager) DropModuleTables(ctx context.Context, name string, tables, migrations []string) (dropped []string, remaining map[string]int64, err error) {
 	if err := m.purgeTables(tables); err != nil {
 		return nil, nil, err
@@ -167,41 +177,32 @@ func (m *Manager) DropModuleTables(ctx context.Context, name string, tables, mig
 		return nil, nil, err
 	}
 	defer release()
-	forget := func() error {
-		if len(migrations) == 0 {
-			return nil
-		}
-		if m.forgetScoped == nil {
-			return errors.New("tenant storage has no scoped-migration forgetter")
-		}
-		return m.forgetScoped(ctx, coretenancy.Store{Connection: name, Prefix: c.config.Prefix}, migrations...)
+
+	// 1. Check, then roll back.
+	tx, _, remaining, err := c.emptyModuleTables(ctx, tables)
+	if err != nil || len(remaining) > 0 {
+		return nil, remaining, err
 	}
+	if err := tx.Rollback(); err != nil {
+		return nil, nil, err
+	}
+
+	// 2. Forget, with no tenancy transaction open.
+	if len(migrations) > 0 {
+		if m.forgetScoped == nil {
+			return nil, nil, errors.New("tenant storage has no scoped-migration forgetter")
+		}
+		if err := m.forgetScoped(ctx, coretenancy.Store{Connection: name, Prefix: c.config.Prefix}, migrations...); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	// 3. Check again and drop.
 	tx, present, remaining, err := c.emptyModuleTables(ctx, tables)
 	if err != nil || len(remaining) > 0 {
 		return nil, remaining, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if c.config.Driver != "PostgreSQL" {
-		// SQLite: ForgetScoped writes through core's own connection, which
-		// this transaction's read lock would block, so it is closed first and
-		// the emptiness checked again in a new one before the drop. Rows
-		// added in between keep the tables with their signatures forgotten,
-		// the safe side (ADR-23 R61.3).
-		if err := tx.Rollback(); err != nil {
-			return nil, nil, err
-		}
-		if err := forget(); err != nil {
-			return nil, nil, err
-		}
-		tx, present, remaining, err = c.emptyModuleTables(ctx, tables)
-		if err != nil || len(remaining) > 0 {
-			return nil, remaining, err
-		}
-	} else if err := forget(); err != nil {
-		// PostgreSQL: the tables stay locked in this transaction while core
-		// forgets the signatures on its own connection.
-		return nil, nil, err
-	}
 	for i := len(present) - 1; i >= 0; i-- {
 		if _, err := tx.ExecContext(ctx, "DROP TABLE "+c.table(present[i])); err != nil {
 			return nil, nil, fmt.Errorf("drop %s: %w", present[i], err)

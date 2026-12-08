@@ -24,6 +24,15 @@ var (
 	forgetHook  func(c connection) error
 )
 
+// migrateCall records one call of the MigrateScoped double; migrateCalls
+// lists them (tests reset it).
+type migrateCall struct {
+	store   coretenancy.Store
+	reapply []string
+}
+
+var migrateCalls []migrateCall
+
 // Storage tests run core's scoped-migration contract (database.MigrateScoped,
 // ADR-23 R48) on their own connection doubles: registered migrations in
 // order, each signature recorded in the store's core_scoped_migrations right
@@ -65,7 +74,13 @@ func init() {
 		}
 	}
 	testScopedMigrator = func(m *Manager) ScopedMigrator {
-		return func(ctx context.Context, store coretenancy.Store) error {
+		return func(ctx context.Context, store coretenancy.Store, reapply ...string) error {
+			migrateCalls = append(migrateCalls, migrateCall{store: store, reapply: slices.Clone(reapply)})
+			for _, signature := range reapply {
+				if !slices.ContainsFunc(m.migrations, func(migration ownedMigration) bool { return migration.Signature == signature }) {
+					return errs.New(errs.Invalid, "core.database.scoped_migration_unknown", "core.errors.invalid")
+				}
+			}
 			c, err := m.connection(store.Connection)
 			if err != nil {
 				return err
@@ -79,14 +94,18 @@ func init() {
 			for _, migration := range m.migrations {
 				var signature string
 				err := c.pool.QueryRowContext(ctx, "SELECT signature FROM "+c.table(scopedMigrations)+" WHERE signature = "+c.placeholder(1), migration.Signature).Scan(&signature)
-				if err == nil {
+				recorded := err == nil
+				if recorded && !slices.Contains(reapply, migration.Signature) {
 					continue
 				}
-				if !errors.Is(err, sql.ErrNoRows) {
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return err
 				}
 				if err := migration.Up(ctx, m.connectionSchema(store.Connection)); err != nil {
 					return fmt.Errorf("scoped migration %s: %w", migration.Signature, err)
+				}
+				if recorded {
+					continue
 				}
 				if _, err := c.pool.ExecContext(ctx, "INSERT INTO "+c.table(scopedMigrations)+" (signature) VALUES ("+c.placeholder(1)+")", migration.Signature); err != nil {
 					return err

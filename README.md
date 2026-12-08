@@ -486,10 +486,13 @@ before re-adding the module there.
 Tenancy binds `core/contracts/tenancy.StorePurges` as `tenancy.purges`,
 the scoped-store side of `module:purge`. Its `StorePurge` request names the
 module, scoped tables and migration signatures. The caller receives the
-trusted `scope.TenantID` in each cleanup callback. Only
-tables the storage manager knows as tenant data can be named: a registered
-table (an installed module) or a retired one. A landlord or framework
-table in the same database as the shared store cannot be reached.
+trusted `scope.TenantID` in each cleanup callback. Only retired tables (a
+removed module's) can be named (ADR-23 R61.7.2): a registered table belongs
+to an installed module and is refused with `table "<name>" belongs to an
+installed module and cannot be purged` by `ModuleRows`, `PurgeModuleRows` and
+`DropModuleTables` alike, before any store is opened; remove the module
+first. A landlord or framework table in the same database as the shared
+store cannot be reached.
 
 - `Inspect` counts rows per organisation and per store and changes nothing.
 - `Purge` takes each organisation's exclusive operation lock in turn,
@@ -518,12 +521,17 @@ table in the same database as the shared store cannot be reached.
   own acknowledgement; an empty list acknowledges nothing. A store that
   opened and then failed is reported in `PurgedStore.Failed` and cannot be
   acknowledged. The engine is read from the profile's `diagnostic_driver`.
-- Afterwards each unprotected store is checked under its migration lock:
-  when none of the module's tables holds a row of any organisation, the
-  module's signatures are forgotten through core's `database.ForgetScoped`
-  (tenancy never writes `core_scoped_migrations`, ADR-23 R61.3), then the
-  tables are dropped together with their data-only copy records. Otherwise nothing is dropped there, so a shared table goes only
-  after its last organisation.
+- Afterwards each unprotected store is purged under its migration lock, in
+  one sequence on every engine (ADR-23 R61.7.1): the module's tables are
+  checked for rows in a transaction that is then rolled back; when none
+  holds a row of any organisation, the module's signatures are forgotten
+  through core's `database.ForgetScoped` with no tenancy transaction open
+  (tenancy never writes `core_scoped_migrations`, R61.3); then a new
+  transaction checks again (locking the tables on PostgreSQL) and drops
+  them together with their data-only copy records. Rows found at either
+  check keep the tables and are reported (a shared table goes only after
+  its last organisation); rows that appeared after the forget leave the
+  signatures forgotten, and a later purge drops the tables.
 
 ### Tenant permission catalogues
 
@@ -1318,7 +1326,9 @@ Rules:
 - Make `Up` retryable with table and column existence checks. A database
   operation can finish before cancellation stops its history row from being
   written; a retry must recognise the applied change. Adoption of a retained
-  data-only table replays every scoped migration of its owning module in order.
+  data-only table replays every scoped migration of its owning module in
+  order, through core's runner (`MigrateScoped(..., reapply...)`, ADR-23
+  R61.7.3); tenancy never calls an `Up` itself.
   An already-completed migration must change neither schema nor rows.
 - Prefer composite primary and unique keys that include `tenant_id`. Foreign
   keys between tenant tables include `tenant_id` on both sides.

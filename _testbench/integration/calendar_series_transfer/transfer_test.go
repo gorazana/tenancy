@@ -202,7 +202,7 @@ func TestCalendarEnrollmentMarkerSurvivesVerifiedTenantCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The fixture's one scoped migration stands in for core's runner.
-	manager.SetScopedMigrator(func(ctx context.Context, store coretenancy.Store) error {
+	manager.SetScopedMigrator(func(ctx context.Context, store coretenancy.Store, _ ...string) error {
 		return migration.Up(ctx, &transferSchema{o: cs[store.Connection]})
 	})
 	ctx := context.Background()

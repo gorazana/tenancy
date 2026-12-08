@@ -71,8 +71,10 @@ type Manager struct {
 }
 
 // ScopedMigrator applies the registered scoped migrations a store does not
-// record yet (core's database.MigrateScoped bound to the application).
-type ScopedMigrator func(ctx context.Context, store coretenancy.Store) error
+// record yet, and runs the reapply signatures again although recorded
+// (core's database.MigrateScoped bound to the application, ADR-23 R61.7.3).
+// Tenancy never calls a ScopedMigration.Up itself.
+type ScopedMigrator func(ctx context.Context, store coretenancy.Store, reapply ...string) error
 
 // SetScopedMigrator installs core's runner; without one Prepare fails.
 func (m *Manager) SetScopedMigrator(migrate ScopedMigrator) { m.scoped = migrate }
@@ -504,7 +506,9 @@ func (m *Manager) connectionSchema(name string) schema.Schema {
 	return schemaScoped{Schema: connected, config: cfg}
 }
 
-// schemaScoped is a named connection's schema as tenant migrations see it.
+// schemaScoped is a named connection's schema for tenancy's own metadata
+// reads (inventory, transfer). Scoped migrations never receive it: core's
+// runner passes them its own store schema (ADR-23 R61.4, R61.7.3).
 //
 // HasTable qualifies unqualified names with the connection's PostgreSQL
 // schema. Goravel v1.18 lists tables of every schema there, so an idempotent
@@ -582,7 +586,9 @@ func columnsSQL(columns []string) string {
 // transfer target, restore target, tenant:migrate): it bootstraps the
 // store's durable identity, runs core's scoped-migration runner
 // (database.MigrateScoped, ADR-23 R48) under the store's migration lock,
-// adopts data-only copies of re-added modules (adopt.go) and verifies the
+// adopts data-only copies of re-added modules (adopt.go; their owners'
+// signatures are reapplied through the same runner call, R61.7.3) and
+// verifies the
 // table inventory. It never changes database.default or the process-global
 // Schema.
 func (m *Manager) Prepare(ctx context.Context, name string) error {
@@ -618,22 +624,20 @@ func (m *Manager) Prepare(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if err := m.scoped(ctx, coretenancy.Store{Connection: name, Prefix: c.config.Prefix}); err != nil {
-		return err
-	}
-	// The runner skips recorded signatures; an adopted module's migrations
-	// run again (they are re-runnable) to build its real tables.
+	// An adopted module's migrations run again (they are re-runnable) to
+	// build its real tables, through core's runner only (ADR-23 R61.7.3).
 	adoptingOwners := map[string]bool{}
 	for _, table := range adopting {
 		adoptingOwners[m.byName[table]] = true
 	}
+	var reapply []string
 	for _, migration := range m.migrations {
-		if !adoptingOwners[migration.owner] {
-			continue
+		if adoptingOwners[migration.owner] {
+			reapply = append(reapply, migration.Signature)
 		}
-		if err := migration.Up(ctx, m.connectionSchema(name)); err != nil {
-			return fmt.Errorf("tenant migration %s: %w", migration.Signature, err)
-		}
+	}
+	if err := m.scoped(ctx, coretenancy.Store{Connection: name, Prefix: c.config.Prefix}, reapply...); err != nil {
+		return err
 	}
 	if err := m.finishAdoption(ctx, c, adopting); err != nil {
 		return err
