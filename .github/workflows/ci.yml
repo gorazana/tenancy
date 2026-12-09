@@ -59,7 +59,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/defender
-          ref: 1360c73fd0f570825b370e9e2f5bd5b577cf5338
+          ref: 79b4e65a1cd78c8bc68edcebaeb1bce7e702ec17
           path: defender
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
