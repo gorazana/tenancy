@@ -206,8 +206,9 @@ export interface TenantOwners {
   resets: PendingOwnerLink[];
 }
 /**
- * PendingOwnerLink is one pending owner link: who it is for and when it
- * expires. The link itself is never listed.
+ * PendingOwnerLink is one pending owner link: who it is for, when it
+ * expires and whether the issuing call emailed it (ADR-23 R64.3 §4). The
+ * link itself is never listed.
  */
 export interface PendingOwnerLink {
   account: number /* uint64 */;
@@ -215,6 +216,7 @@ export interface PendingOwnerLink {
   email: string;
   issued_at: string;
   expires_at: string;
+  mailed: boolean;
 }
 /**
  * LinkReveal shows a one-time invitation or reset link once to the operator

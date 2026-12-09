@@ -34,27 +34,29 @@ export function LinkReveal({ reveal }: { reveal: Reveal }) {
     ? t('tenancy.link_reveal_reset', { email: reveal.email })
     : t('tenancy.link_reveal_invitation', { email: reveal.email })
   const expires = reveal.expires_at ? formatDate(reveal.expires_at) : ''
+  const help = `${t('tenancy.link_reveal_once', { date: expires })} ${reveal.mailed ? t('tenancy.link_reveal_emailed') : t('tenancy.link_reveal_not_emailed')}`
+  // The kit's Callout renders the account and the help text; the live region
+  // that announces a copy sits with the copy button (N25: no local callout text).
   return (
     <Callout tone="warning" icon="lock" role="region" ref={region} tabIndex={-1} className="ui-one-time"
-      title={title} titleId={`${id}-title`} message={reveal.name || null}
-      aria-labelledby={`${id}-title`} aria-describedby={`${id}-help`}>
+      title={title} titleId={`${id}-title`} message={reveal.name ? `${reveal.name} · ${help}` : help}
+      messageId={`${id}-help`} aria-labelledby={`${id}-title`} aria-describedby={`${id}-help`}>
       <div className="ui-one-time-value">
         <code className="ui-secret" data-one-time-secret="">{reveal.url}</code>
         <Button size="small" glyph={copied === 'copied' ? 'check' : undefined}
           label={copied === 'copied' ? t('tenancy.link_copied') : t('tenancy.copy_link')} onClick={copy} />
+        <span className="ui-help" role="status">
+          {copied === 'copied' ? t('tenancy.link_copied') : copied === 'failed' ? t('core.copy_failed') : ''}
+        </span>
       </div>
-      <p className="ui-callout-text" id={`${id}-help`}>
-        {t('tenancy.link_reveal_once', { date: expires })}{' '}
-        {reveal.mailed ? t('tenancy.link_reveal_emailed') : t('tenancy.link_reveal_not_emailed')}
-      </p>
-      <p className="ui-callout-text" role="status">
-        {copied === 'copied' ? t('tenancy.link_copied') : copied === 'failed' ? t('core.copy_failed') : ''}
-      </p>
     </Callout>
   )
 }
 
-/** One pending owner link: who it is for and when it expires, never the link. */
+/**
+ * One pending owner link: who it is for, when it expires and whether it was
+ * emailed (ADR-23 R64.3 §4), never the link.
+ */
 function PendingRow({ link, children }: { link: PendingOwnerLink; children: ReactNode }) {
   return (
     <>
@@ -62,7 +64,8 @@ function PendingRow({ link, children }: { link: PendingOwnerLink; children: Reac
         <span className="ui-identity-text">
           <span className="ui-identity-name">{link.name}</span>
           <span className="ui-identity-meta">
-            {link.email} · {t('tenancy.expires_at', { date: formatDate(link.expires_at) })}
+            {link.email} · {t('tenancy.expires_at', { date: formatDate(link.expires_at) })} ·{' '}
+            {link.mailed ? t('tenancy.pending_link_emailed') : t('tenancy.pending_link_not_emailed')}
           </span>
         </span>
       </span>

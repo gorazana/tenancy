@@ -119,14 +119,16 @@ type TenantOwners struct {
 	Resets      []PendingOwnerLink `json:"resets"`
 }
 
-// PendingOwnerLink is one pending owner link: who it is for and when it
-// expires. The link itself is never listed.
+// PendingOwnerLink is one pending owner link: who it is for, when it
+// expires and whether the issuing call emailed it (ADR-23 R64.3 §4). The
+// link itself is never listed.
 type PendingOwnerLink struct {
 	Account   uint64 `json:"account"`
 	Name      string `json:"name"`
 	Email     string `json:"email"`
 	IssuedAt  string `json:"issued_at"`
 	ExpiresAt string `json:"expires_at"`
+	Mailed    bool   `json:"mailed"`
 }
 
 // LinkReveal shows a one-time invitation or reset link once to the operator

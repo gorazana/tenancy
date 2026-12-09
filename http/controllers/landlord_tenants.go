@@ -810,7 +810,9 @@ func createFailure(ctx contractshttp.Context, err error, old map[string]any) con
 	return landlordFailure(ctx, err, back, old)
 }
 
-// pendingProps lists pending owner links without their secrets.
+// pendingProps lists pending owner links without their secrets. Mailed
+// (ADR-23 R64.3 §4) is filled from security.PendingLink.Mailed once the core
+// pin carries that field; until then every row reads not emailed.
 func pendingProps(links []security.PendingLink) []props.PendingOwnerLink {
 	out := make([]props.PendingOwnerLink, 0, len(links))
 	for _, link := range links {

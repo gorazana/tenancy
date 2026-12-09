@@ -257,8 +257,8 @@ describe('Tenant record', () => {
     show({
       tab: 'people',
       owners: {
-        invitations: [{ account: 42, name: 'Ada Owner', email: 'ada@example.test', issued_at: '2026-12-08T09:00:00Z', expires_at: '2026-12-15T09:00:00Z' }],
-        resets: [{ account: 43, name: 'Bo Owner', email: 'bo@example.test', issued_at: '2026-12-08T09:00:00Z', expires_at: '2026-12-09T09:00:00Z' }],
+        invitations: [{ account: 42, name: 'Ada Owner', email: 'ada@example.test', issued_at: '2026-12-08T09:00:00Z', expires_at: '2026-12-15T09:00:00Z', mailed: true }],
+        resets: [{ account: 43, name: 'Bo Owner', email: 'bo@example.test', issued_at: '2026-12-08T09:00:00Z', expires_at: '2026-12-09T09:00:00Z', mailed: false }],
       },
     })
     const section = screen.getByRole('region', { name: /^Organisation owner/ })

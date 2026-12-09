@@ -51,6 +51,8 @@ describe('LinkReveal', () => {
     expect(region).toHaveFocus()
     expect(screen.getByText(url)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Copy link' }))
+    expect(region).toHaveTextContent('It was not emailed: give it to the person yourself.')
+    expect(region).toHaveAccessibleDescription(/shown only once/)
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Link copied.'))
     expect(writeText).toHaveBeenCalledWith(url)
   })
@@ -60,9 +62,15 @@ describe('OwnerSection pending links', () => {
   it('lists pending invitations by name, email and expiry, never their link', () => {
     const { container } = show(page({
       owner_invitation_ready: true,
-      owners: { invitations: [{ account: 42, name: 'Ada', email: 'ada@example.test', issued_at: '2026-12-08T09:00:00Z', expires_at: '2026-12-15T09:00:00Z' }], resets: [] },
+      owners: { invitations: [
+        { account: 42, name: 'Ada', email: 'ada@example.test', issued_at: '2026-12-08T09:00:00Z', expires_at: '2026-12-15T09:00:00Z', mailed: true },
+        { account: 43, name: 'Grace', email: 'grace@example.test', issued_at: '2026-12-08T09:00:00Z', expires_at: '2026-12-15T09:00:00Z', mailed: false },
+      ], resets: [] },
     }))
     expect(screen.getByText('Ada')).toBeInTheDocument()
+    // Several owners may be pending; each row says whether it was emailed (ADR-23 R64.3 §3, §4).
+    expect(screen.getByText('Ada').closest('li, [role="row"], .ui-identity')?.textContent ?? '').toContain('Emailed')
+    expect(screen.getByText('Grace').closest('li, [role="row"], .ui-identity')?.textContent ?? '').toContain('Not emailed')
     expect(container.querySelector('form[action="/admin/tenants/7/owner/invitation/renew"] input[name="account"]')).toHaveValue('42')
     expect(container.querySelector('form[action="/admin/tenants/7/owner/invitation/withdraw"]')).not.toBeNull()
     expect(container.innerHTML).not.toMatch(/https?:\/\//)
