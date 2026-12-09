@@ -1,4 +1,4 @@
-package authorization_test
+package command_test
 
 import (
 	"testing"

@@ -141,13 +141,13 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 		t.Fatalf("identifier was not derived from the name: %q", derived)
 	}
 	post("/admin/tenants", url.Values{"name": {"Elsewhere"}, "license_status": {"active"}, "storage": {"not-configured"}, "host": {"elsewhere.example.test"}})
+	if refused := page("/admin/tenants/create"); !strings.Contains(refused, "Choose shared or isolated storage.") || tenantPageProps(t, refused)["errors"].(map[string]any)["storage"] == nil {
+		t.Fatal("an unconfigured database choice was not refused")
+	}
 	// A web address another tenant uses is refused on its field.
 	post("/admin/tenants", url.Values{"name": {"Copycat"}, "license_status": {"active"}, "host": {"tenant-ui.example.test"}})
 	if refused := tenantPageProps(t, page("/admin/tenants/create")); refused["errors"].(map[string]any)["host"] == nil {
 		t.Fatalf("a taken web address was not refused: %v", refused["errors"])
-	}
-	if refused := page("/admin/tenants/create"); !strings.Contains(refused, "Choose shared or isolated storage.") || tenantPageProps(t, refused)["errors"].(map[string]any)["storage"] == nil {
-		t.Fatal("an unconfigured database choice was not refused")
 	}
 	// Safe entered values survive a failed native POST. Unrecognized password
 	// fields never become flashed tenant form data.
@@ -331,11 +331,6 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 		}
 		return shownURL
 	}
-	post(invitation, url.Values{"owner_name": {"Tenant owner"}, "owner_email": {"owner@example.test"}, "owner_password": {"Operator-chosen-123!"}, "owner_password_confirmation": {"Operator-chosen-123!"}})
-	ownerLink := reveal("invitation")
-	if listed := page(people); strings.Contains(listed, "Operator-chosen-123!") || strings.Contains(listed, ownerLink) {
-		t.Fatal("the people tab carries a password or the invitation link")
-	}
 	accounts, err := facades.Resolve[security.Accounts](security.AccountsBinding)
 	if err != nil {
 		t.Fatal(err)
@@ -350,32 +345,46 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 		}
 		return account, found
 	}
-	owner, found := byEmail("owner@example.test")
-	// An invited, not yet accepted account holds nothing (ADR-23 R59.7.1).
-	if !found || owner.ID == 0 || owner.Active || owner.Name != "Tenant owner" || !owner.Owner {
-		t.Fatalf("the tenant's owner invitation = %+v %v", owner, found)
-	}
-	// A second owner's invitation is listed without its link, renewed and
-	// withdrawn.
-	post(invitation, url.Values{"owner_name": {"Co-owner"}, "owner_email": {"co-owner@example.test"}})
-	coLink := reveal("invitation")
-	coOwner, _ := byEmail("co-owner@example.test")
 	pending := func() []any {
 		t.Helper()
 		owners, _ := tenantPageProps(t, page(people))["owners"].(map[string]any)
 		invitations, _ := owners["invitations"].([]any)
 		return invitations
 	}
-	if listed := pending(); len(listed) != 2 || strings.Contains(fmt.Sprint(listed), coLink) || strings.Contains(fmt.Sprint(listed), ownerLink) {
+	invite := func() string {
+		t.Helper()
+		post(invitation, url.Values{"owner_name": {"Tenant owner"}, "owner_email": {"owner@example.test"}, "owner_password": {"Operator-chosen-123!"}, "owner_password_confirmation": {"Operator-chosen-123!"}})
+		return reveal("invitation")
+	}
+	// A withdrawn invitation deletes the invited account and its link.
+	withdrawn := invite()
+	first, found := byEmail("owner@example.test")
+	if !found || first.Active || !first.Owner {
+		t.Fatalf("the tenant's owner invitation = %+v %v", first, found)
+	}
+	post(invitation+"/withdraw", url.Values{"account": {fmt.Sprint(first.ID)}})
+	if _, found := byEmail("owner@example.test"); found || len(pending()) != 0 {
+		t.Fatalf("the withdrawn invitation stayed: found %v, pending %v", found, pending())
+	}
+	// Invited again, listed without its link, and given a new link.
+	ownerLink := invite()
+	if ownerLink == withdrawn {
+		t.Fatal("a new invitation repeated a withdrawn link")
+	}
+	owner, found := byEmail("owner@example.test")
+	// An invited, not yet accepted account holds nothing (ADR-23 R59.7.1).
+	if !found || owner.ID == 0 || owner.Active || owner.Name != "Tenant owner" || !owner.Owner {
+		t.Fatalf("the tenant's owner invitation = %+v %v", owner, found)
+	}
+	if listed := pending(); len(listed) != 1 || strings.Contains(fmt.Sprint(listed), ownerLink) {
 		t.Fatalf("pending owner invitations = %v", listed)
 	}
-	post(invitation+"/renew", url.Values{"account": {fmt.Sprint(coOwner.ID)}})
-	if renewed := reveal("invitation"); renewed == coLink {
-		t.Fatal("a new link repeated the old one")
+	if listed := page(people); strings.Contains(listed, "Operator-chosen-123!") || strings.Contains(listed, ownerLink) {
+		t.Fatal("the people tab carries a password or the invitation link")
 	}
-	post(invitation+"/withdraw", url.Values{"account": {fmt.Sprint(coOwner.ID)}})
-	if _, found := byEmail("co-owner@example.test"); found || len(pending()) != 1 {
-		t.Fatalf("the withdrawn invitation stayed: found %v, pending %v", found, pending())
+	post(invitation+"/renew", url.Values{"account": {fmt.Sprint(owner.ID)}})
+	if renewed := reveal("invitation"); renewed == ownerLink {
+		t.Fatal("a new link repeated the old one")
 	}
 	// A reset link goes to an active owner only.
 	post(path+"/owner/reset", url.Values{"reset_email": {"owner@example.test"}})
