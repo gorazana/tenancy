@@ -115,8 +115,13 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 		t.Fatal("create did not open the tenant drawer over the directory")
 	}
 	// Native forms must actually enforce CSRF, without a JSON-only test helper.
-	client.landlordBrowser("POST", "/admin/tenants", "localhost", url.Values{"name": {"No CSRF"}, "slug": {"no-csrf"}, "license_status": {"active"}}, 419)
-	valid := url.Values{"name": {"First tenant"}, "slug": {"first-tenant"}, "license_status": {"active"}}
+	client.landlordBrowser("POST", "/admin/tenants", "localhost", url.Values{"name": {"No CSRF"}, "slug": {"no-csrf"}, "license_status": {"active"}, "host": {"no-csrf.example.test"}}, 419)
+	// ADR-23 R62.3: the web address is required and saved with the tenant.
+	post("/admin/tenants", url.Values{"name": {"No address"}, "slug": {"no-address"}, "license_status": {"active"}})
+	if refused := tenantPageProps(t, page("/admin/tenants/create")); refused["errors"].(map[string]any)["host"] == nil {
+		t.Fatalf("a tenant without a web address was not refused: %v", refused["errors"])
+	}
+	valid := url.Values{"name": {"First tenant"}, "slug": {"first-tenant"}, "license_status": {"active"}, "host": {"tenant-ui.example.test"}}
 	header := post("/admin/tenants", valid)
 	path := header.Get("Location")
 	if !strings.HasPrefix(path, "/admin/tenants/") {
@@ -131,11 +136,16 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	}
 	page(path + "/edit")
 	// A blank identifier is derived from the name; an unknown database is refused.
-	derived := post("/admin/tenants", url.Values{"name": {"École Saint-Exupéry"}, "license_status": {"active"}, "storage": {"shared"}}).Get("Location")
+	derived := post("/admin/tenants", url.Values{"name": {"École Saint-Exupéry"}, "license_status": {"active"}, "storage": {"shared"}, "host": {"ecole.example.test"}}).Get("Location")
 	if !strings.HasPrefix(derived, "/admin/tenants/") || !strings.Contains(page(derived), "ecole-saint-exupery") {
 		t.Fatalf("identifier was not derived from the name: %q", derived)
 	}
-	post("/admin/tenants", url.Values{"name": {"Elsewhere"}, "license_status": {"active"}, "storage": {"not-configured"}})
+	post("/admin/tenants", url.Values{"name": {"Elsewhere"}, "license_status": {"active"}, "storage": {"not-configured"}, "host": {"elsewhere.example.test"}})
+	// A web address another tenant uses is refused on its field.
+	post("/admin/tenants", url.Values{"name": {"Copycat"}, "license_status": {"active"}, "host": {"tenant-ui.example.test"}})
+	if refused := tenantPageProps(t, page("/admin/tenants/create")); refused["errors"].(map[string]any)["host"] == nil {
+		t.Fatalf("a taken web address was not refused: %v", refused["errors"])
+	}
 	if refused := page("/admin/tenants/create"); !strings.Contains(refused, "Choose shared or isolated storage.") || tenantPageProps(t, refused)["errors"].(map[string]any)["storage"] == nil {
 		t.Fatal("an unconfigured database choice was not refused")
 	}
@@ -290,13 +300,14 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 			t.Fatalf("tenant sign-in kept a removed logo: %v", identity)
 		}
 	}
-	// PWD-01, ADR-23 R43: the operator invites the owner by name and email
+	// ADR-23 R43, R62.4: the operator invites the owner by name and email
 	// through security.Accounts and never chooses or sees the owner's
-	// password (one sent anyway is ignored and never flashed). The owner
-	// chooses it when accepting the invitation on the tenant host.
+	// password (one sent anyway is ignored and never flashed). The
+	// invitation link is shown once; the owner chooses the password when
+	// accepting it on the tenant host.
 	people := path + "?tab=people"
 	invitation := path + "/owner/invitation"
-	if props := tenantPageProps(t, page(people)); props["can"].(map[string]any)["provision_owner"] != true || props["owner_invitation_ready"] != true {
+	if props := tenantPageProps(t, page(people)); props["can"].(map[string]any)["manage_owners"] != true || props["owner_invitation_ready"] != true {
 		t.Fatalf("the people tab does not offer the owner invitation: %v %v", props["can"], props["owner_invitation_ready"])
 	}
 	post(invitation, url.Values{"owner_name": {"Tenant owner"}, "owner_email": {"not-an-address"}, "owner_password": {"Owner-never-flash-123!"}, "owner_password_confirmation": {"mismatch"}})
@@ -305,21 +316,71 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	if !strings.Contains(ownerForm, "not-an-address") || ownerErrors["owner_email"] == nil || ownerErrors["owner_password_confirmation"] != nil || strings.Contains(ownerForm, "Owner-never-flash-123!") {
 		t.Fatal("owner form did not retain only safe values and inline errors")
 	}
+	// reveal reads the one-time link of the next page view, and checks that
+	// the view after it no longer carries it.
+	reveal := func(purpose string) string {
+		t.Helper()
+		shown := tenantPageProps(t, page(people))
+		link, _ := shown["link_reveal"].(map[string]any)
+		shownURL, _ := link["url"].(string)
+		if shownURL == "" || link["purpose"] != purpose {
+			t.Fatalf("no %s link was shown once: %v (notice %v)", purpose, shown["link_reveal"], shown["notice"])
+		}
+		if again := page(people); strings.Contains(again, shownURL) || tenantPageProps(t, again)["link_reveal"] != nil {
+			t.Fatalf("the %s link was shown twice", purpose)
+		}
+		return shownURL
+	}
 	post(invitation, url.Values{"owner_name": {"Tenant owner"}, "owner_email": {"owner@example.test"}, "owner_password": {"Operator-chosen-123!"}, "owner_password_confirmation": {"Operator-chosen-123!"}})
-	invited := page(people)
-	if notice, _ := tenantPageProps(t, invited)["notice"].(map[string]any); notice["message"] != "Invitation requested." || strings.Contains(invited, "Operator-chosen-123!") {
-		t.Fatalf("native owner invitation route did not invite the owner: %v", notice)
+	ownerLink := reveal("invitation")
+	if listed := page(people); strings.Contains(listed, "Operator-chosen-123!") || strings.Contains(listed, ownerLink) {
+		t.Fatal("the people tab carries a password or the invitation link")
 	}
 	accounts, err := facades.Resolve[security.Accounts](security.AccountsBinding)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tenantScope, release := fixture.Enter(t, kernelscope.TenantID(id))
-	owner, found, err := accounts.ByEmail(tenantScope, "owner@example.test")
-	release()
+	byEmail := func(email string) (security.Account, bool) {
+		t.Helper()
+		tenantScope, release := fixture.Enter(t, kernelscope.TenantID(id))
+		defer release()
+		account, found, err := accounts.ByEmail(tenantScope, email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return account, found
+	}
+	owner, found := byEmail("owner@example.test")
 	// An invited, not yet accepted account holds nothing (ADR-23 R59.7.1).
-	if err != nil || !found || owner.ID == 0 || owner.Active || owner.Name != "Tenant owner" {
-		t.Fatalf("the tenant's owner invitation = %+v %v %v", owner, found, err)
+	if !found || owner.ID == 0 || owner.Active || owner.Name != "Tenant owner" || !owner.Owner {
+		t.Fatalf("the tenant's owner invitation = %+v %v", owner, found)
+	}
+	// A second owner's invitation is listed without its link, renewed and
+	// withdrawn.
+	post(invitation, url.Values{"owner_name": {"Co-owner"}, "owner_email": {"co-owner@example.test"}})
+	coLink := reveal("invitation")
+	coOwner, _ := byEmail("co-owner@example.test")
+	pending := func() []any {
+		t.Helper()
+		owners, _ := tenantPageProps(t, page(people))["owners"].(map[string]any)
+		invitations, _ := owners["invitations"].([]any)
+		return invitations
+	}
+	if listed := pending(); len(listed) != 2 || strings.Contains(fmt.Sprint(listed), coLink) || strings.Contains(fmt.Sprint(listed), ownerLink) {
+		t.Fatalf("pending owner invitations = %v", listed)
+	}
+	post(invitation+"/renew", url.Values{"account": {fmt.Sprint(coOwner.ID)}})
+	if renewed := reveal("invitation"); renewed == coLink {
+		t.Fatal("a new link repeated the old one")
+	}
+	post(invitation+"/withdraw", url.Values{"account": {fmt.Sprint(coOwner.ID)}})
+	if _, found := byEmail("co-owner@example.test"); found || len(pending()) != 1 {
+		t.Fatalf("the withdrawn invitation stayed: found %v, pending %v", found, pending())
+	}
+	// A reset link goes to an active owner only.
+	post(path+"/owner/reset", url.Values{"reset_email": {"owner@example.test"}})
+	if refused := tenantPageProps(t, page(people))["errors"].(map[string]any); refused["reset_email"] == nil {
+		t.Fatalf("a reset link for an invited owner was not refused: %v", refused)
 	}
 	tenantHost := "tenant-ui.example.test"
 	t.Run("DefenderOwnerAcceptsInvitation", func(t *testing.T) {
@@ -337,6 +398,20 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 		refused.JSON("POST", "/api/login", map[string]any{"email": "owner@example.test", "password": "Operator-chosen-123!"}, 401)
 		// The landlord operator's own session is untouched.
 		client.request("GET", "/api/me", "localhost", nil, 200)
+		// The accepted invitation is no longer listed; the owner can be sent
+		// a reset link, shown once, and it can be cancelled.
+		if listed := pending(); len(listed) != 0 {
+			t.Fatalf("an accepted invitation is still pending: %v", listed)
+		}
+		post(path+"/owner/reset", url.Values{"reset_email": {"owner@example.test"}})
+		resetLink := reveal("reset")
+		if strings.Contains(page(people), resetLink) {
+			t.Fatal("the people tab lists the reset link")
+		}
+		post(path+"/owner/reset/cancel", url.Values{"account": {fmt.Sprint(owner.ID)}})
+		if owners, _ := tenantPageProps(t, page(people))["owners"].(map[string]any); len(owners["resets"].([]any)) != 0 {
+			t.Fatalf("a cancelled reset link is still pending: %v", owners)
+		}
 	})
 	pool, err := facades.Orm().DB()
 	if err != nil {
@@ -368,6 +443,10 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	archived := page(path)
 	if tenantPageProps(t, archived)["archived"] != true || tenantPageProps(t, archived)["editable"] != false {
 		t.Fatal("archived detail did not offer restore-only lifecycle")
+	}
+	// ADR-23 R62.4: no owner actions on an archived tenant.
+	if archivedPeople := tenantPageProps(t, page(people)); archivedPeople["can"].(map[string]any)["manage_owners"] != false || archivedPeople["owners"] != nil {
+		t.Fatalf("an archived tenant offers owner actions: %v", archivedPeople["can"])
 	}
 	post(path+"/restore", url.Values{})
 	status("suspended")
@@ -436,7 +515,7 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 		t.Fatalf("the released isolated database was not deleted: %v %v", err, recorded())
 	}
 	// A tenant created as isolated starts in its own new database.
-	isolatedTenant := post("/admin/tenants", url.Values{"name": {"Isolated Academy"}, "license_status": {"active"}, "storage": {"isolated"}}).Get("Location")
+	isolatedTenant := post("/admin/tenants", url.Values{"name": {"Isolated Academy"}, "license_status": {"active"}, "storage": {"isolated"}, "host": {"isolated-academy.example.test"}}).Get("Location")
 	if body := page(isolatedTenant + "?tab=database"); !strings.Contains(body, "created with its own isolated database") || tenantPageProps(t, body)["isolated"] != true || len(recorded()) != before+1 {
 		t.Fatal("an isolated tenant did not start in its own database")
 	}

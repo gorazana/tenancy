@@ -4,10 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	corecontracts "github.com/gorazana/core/contracts"
 	"os"
 	"slices"
 	"strconv"
+
+	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
+	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/errs"
+
+	"net/url"
+	"strings"
+	"time"
 
 	contractshttp "github.com/goravel/framework/contracts/http"
 	corehttp "github.com/gorazana/core/http"
@@ -17,9 +25,6 @@ import (
 	"github.com/gorazana/tenancy/http/props"
 	"github.com/gorazana/tenancy/http/requests"
 	"github.com/gorazana/tenancy/usecases"
-	"net/url"
-	"strings"
-	"time"
 )
 
 const tenantsPath = "/admin/tenants"
@@ -165,7 +170,7 @@ func (c *LandlordController) ShowTenant(ctx contractshttp.Context) contractshttp
 	in := recordInput{
 		Details: details, Path: path, Shared: c.shared, DatabaseAlerts: c.databaseAlerts(ctx, id),
 		Can: props.TenantAbilities{Update: view.can.Update, Archive: view.can.Archive, AddDomain: view.can.AddDomain, RemoveDomain: view.can.RemoveDomain,
-			ProvisionOwner: c.ownerInviter != nil && c.ownerInviter.Available() && view.can.Update, Migrate: view.can.Migrate, Transfer: view.can.Transfer},
+			ManageOwners: c.admin.Owners().Available() && view.can.ManageOwners && tenant.Status != domain.StatusArchived && tenant.ArchivedAt == nil, Migrate: view.can.Migrate, Transfer: view.can.Transfer},
 		OldHost: view.Old("host", ""), OwnerName: view.Old("owner_name", ""), OwnerEmail: view.Old("owner_email", ""),
 		OwnerReady:    tenant.CheckAccessAt(time.Now()) == nil,
 		StatusOptions: landlordOptions([]string{"active", "suspended"}, tenant.Status, false),
@@ -174,7 +179,7 @@ func (c *LandlordController) ShowTenant(ctx contractshttp.Context) contractshttp
 		// The platform-site tenant stays in service (CMS-PLAT-01).
 		in.Can.Archive = false
 		in.Can.AddDomain = false
-		in.Can.ProvisionOwner = false
+		in.Can.ManageOwners = false
 		in.StatusOptions = landlordOptions([]string{"active"}, tenant.Status, false)
 	}
 	if host, ok := domain.CanonicalHost(details.Domains); ok {
@@ -245,7 +250,18 @@ func (c *LandlordController) ShowTenant(ctx contractshttp.Context) contractshttp
 		in.Tabs[i].Current = in.Tabs[i].Key == tab
 	}
 	in.Tab = tab
-	in.OwnerInvitationReady = tab == "people" && in.OwnerReady && !tenant.PlatformSite() && view.can.Update && c.ownerInviter != nil && c.ownerInviter.Available()
+	in.OwnerInvitationReady = tab == "people" && in.OwnerReady && in.Can.ManageOwners
+	if in.OwnerInvitationReady {
+		// Pending owner links, never the links themselves (ADR-23 R62.4).
+		pending, err := c.admin.Owners().Pending(ctx, id)
+		if err != nil {
+			corehttp.Log(ctx).Warningf("Tenant %d pending owner links are unavailable: %s", id, errs.CodeOf(err))
+			in.OwnerInvitationReady = errs.KindOf(err) != errs.Unsupported
+		} else {
+			in.Owners = &props.TenantOwners{Invitations: pendingProps(pending.Invitations), Resets: pendingProps(pending.Resets)}
+		}
+	}
+	in.LinkReveal = pullLink(ctx, id)
 	profile, err := c.admin.Profile(ctx, id)
 	if err != nil {
 		corehttp.Log(ctx).Warningf("Tenant profile %d is unavailable: %v", id, err)
@@ -324,7 +340,10 @@ func (c *LandlordController) tenantForm(ctx contractshttp.Context, frame *coreht
 		frame.AddCrumb(tenant.Name, landlordPath(tenant.ID))
 		frame.AddCrumb(corehttp.Text(ctx, "tenancy.edit", nil), "")
 	}
-	for key, field := range map[string]*string{"name": &form.Name, "slug": &form.Slug, "tier_code": &form.TierCode, "license_status": &form.LicenseStatus, "license_starts_at": &form.LicenseStartsAt, "license_ends_at": &form.LicenseEndsAt, "owner_name": &form.OwnerName, "owner_email": &form.OwnerEmail} {
+	if tenant == nil {
+		drawer.OwnerFields = view.can.ManageOwners && c.admin.Owners().Available()
+	}
+	for key, field := range map[string]*string{"name": &form.Name, "slug": &form.Slug, "host": &form.Host, "tier_code": &form.TierCode, "license_status": &form.LicenseStatus, "license_starts_at": &form.LicenseStartsAt, "license_ends_at": &form.LicenseEndsAt, "owner_name": &form.OwnerName, "owner_email": &form.OwnerEmail} {
 		*field = view.Old(key, *field)
 	}
 	drawer.TierOptions = []props.Option{{Value: "", Label: corehttp.Text(ctx, "tenancy.no_tier", nil), Selected: form.TierCode == ""}}
@@ -354,25 +373,33 @@ func (c *LandlordController) StoreTenant(ctx contractshttp.Context) contractshtt
 	if denied != nil {
 		return denied
 	}
+	// Owner fields need tenancy.owners.manage: without it nothing is
+	// created (ADR-23 R62.3).
+	owned := strings.TrimSpace(ctx.Request().Input("owner_name")+ctx.Request().Input("owner_email")) != ""
+	if owned && !facades.Gate(ctx).Allows("tenancy.owners.manage", nil) {
+		return corehttp.ForbiddenResponse(ctx, corehttp.ResponseOptions{Redirect: "/admin/tenants/create", Namespace: landlordNamespace})
+	}
 	input, err := requests.ParseLandlordTenant(ctx)
 	if err != nil {
 		return landlordFailure(ctx, err, "/admin/tenants/create", nil)
 	}
+	input.Host = strings.TrimSpace(ctx.Request().Input("host"))
 	// An owner named on the form is invited as the new tenant is created
-	// (ADR-23 R43); without one the people tab invites later.
-	if strings.TrimSpace(ctx.Request().Input("owner_name")+ctx.Request().Input("owner_email")) != "" {
+	// (ADR-23 R43, R62.3); without one the people tab invites later.
+	if owned {
 		owner, err := requests.ParseTenantOwner(ctx)
 		if err != nil {
 			return landlordFailure(ctx, err, "/admin/tenants/create", nil)
 		}
 		input.OwnerName, input.OwnerEmail = owner.Name, owner.Email
 	}
-	input.OwnerID = actor
+	input.OperatorID = actor
 	storage := strings.TrimSpace(ctx.Request().Input("storage"))
 	if storage == "" {
 		storage = "shared"
 	}
 	old := tenantOld(input)
+	old["host"] = input.Host
 	old["owner_name"], old["owner_email"] = input.OwnerName, input.OwnerEmail
 	old["storage"] = storage
 	server := strings.TrimSpace(ctx.Request().Input("server"))
@@ -384,17 +411,23 @@ func (c *LandlordController) StoreTenant(ctx contractshttp.Context) contractshtt
 	if storage != "shared" && (storage != "isolated" || c.databases == nil) {
 		return landlordFailure(ctx, &requests.LandlordValidationError{Fields: map[string]string{"storage": corehttp.Text(ctx, "tenancy.choose_shared_or_isolated_storage", nil)}, Old: old}, "/admin/tenants/create", old)
 	}
-	tenant, err := c.admin.Create(ctx, input)
-	if tenant != nil && errors.Is(err, usecases.ErrOwnerNotInvited) {
-		// The tenant exists; the people tab invites its owner again.
-		return ownerNotInvited(ctx, err, tenant.ID)
+	tenant, outcome, err := c.admin.Create(ctx, input)
+	if tenant == nil {
+		return createFailure(ctx, err, old)
 	}
-	if errors.Is(err, usecases.ErrPermissionsNotInstalled) && tenant != nil {
-		// The tenant exists; its owner's invitation installs them again.
-		return permissionsWarning(ctx, err, landlordPath(tenant.ID))
+	// The tenant exists from here on. The owner's link is shown once on
+	// the people tab, whatever happens to the storage choice below.
+	ownerCreated(ctx, tenant.ID, outcome, input.OwnerName, input.OwnerEmail)
+	if errors.Is(err, usecases.ErrPermissionsNotInstalled) {
+		return permissionsWarning(ctx, err, tabPath(tenant.ID, ownerTab(outcome)))
 	}
 	if err != nil {
-		return landlordFailure(ctx, err, "/admin/tenants/create", old)
+		return landlordFailure(ctx, err, landlordPath(tenant.ID), nil)
+	}
+	if outcome.Status != usecases.OwnerNone && storage == "shared" {
+		message, tone := ownerCreatedMessage(ctx, outcome, input.OwnerEmail)
+		corehttp.FlashNotice(ctx, tone, message)
+		return corehttp.SuccessResponse(ctx, map[string]any{"message": message, "data": tenant, "owner_invitation": ownerInvitationJSON(ctx, outcome, input.OwnerEmail)}, corehttp.ResponseOptions{Redirect: tabPath(tenant.ID, "people")})
 	}
 	if storage == "shared" {
 		return landlordDone(ctx, tr(ctx, "done_created_shared"), landlordPath(tenant.ID))
@@ -742,4 +775,46 @@ func addressLines(profile domain.Profile) []string {
 		lines = append(lines, profile.Country)
 	}
 	return lines
+}
+
+// ownerTab is where a creation lands: the people tab when an owner was
+// named, the overview otherwise.
+func ownerTab(outcome usecases.OwnerOutcome) string {
+	if outcome.Status == usecases.OwnerNone {
+		return "overview"
+	}
+	return "people"
+}
+
+// createFailure answers a creation that saved nothing, with the web
+// address and owner fields in place (ADR-23 R62.3).
+func createFailure(ctx contractshttp.Context, err error, old map[string]any) contractshttp.Response {
+	back := "/admin/tenants/create"
+	if errs.Is(err, "tenancy.host.taken") {
+		return landlordFailure(ctx, &requests.LandlordValidationError{Fields: map[string]string{"host": tr(ctx, "host_taken")}, Old: old}, back, old)
+	}
+	if fields := errs.From(err); fields != nil && errors.Is(err, domain.ErrInvalid) && len(fields.Fields) > 0 {
+		messages := map[string]string{}
+		for _, field := range fields.Fields {
+			switch field.Path {
+			case "host":
+				messages["host"] = corehttp.Text(ctx, "tenancy.enter_an_exact_tenant_domain_that", nil)
+			case "owner_name":
+				messages["owner_name"] = corehttp.Text(ctx, "tenancy.enter_an_owner_name_of_up", nil)
+			default:
+				messages["owner_email"] = corehttp.Text(ctx, "tenancy.enter_a_valid_email_address", nil)
+			}
+		}
+		return landlordFailure(ctx, &requests.LandlordValidationError{Fields: messages, Old: old}, back, old)
+	}
+	return landlordFailure(ctx, err, back, old)
+}
+
+// pendingProps lists pending owner links without their secrets.
+func pendingProps(links []security.PendingLink) []props.PendingOwnerLink {
+	out := make([]props.PendingOwnerLink, 0, len(links))
+	for _, link := range links {
+		out = append(out, props.PendingOwnerLink{Account: uint64(link.Account), Name: link.Name, Email: link.Email, IssuedAt: stamp(link.IssuedAt), ExpiresAt: stamp(link.Expires)})
+	}
+	return out
 }

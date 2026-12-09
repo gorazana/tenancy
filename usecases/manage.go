@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	corecontracts "github.com/gorazana/core/contracts"
-	coredomain "github.com/gorazana/core/domain"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -38,8 +38,9 @@ func NewManage(tenants contracts.Repository, storage contracts.Storage, locks co
 	return &Manage{tenants: tenants, storage: storage, locks: locks}
 }
 
-// SetPermissions makes tenant creation sync every installed module's
-// permissions into the new tenant's catalogue (UX-01, ADR-23 R42).
+// SetPermissions makes tenant creation (Administration.Create) sync every
+// installed module's permissions into the new tenant's catalogue (UX-01,
+// ADR-23 R42).
 func (a *Manage) SetPermissions(permissions *Permissions) { a.permissions = permissions }
 
 // ErrPermissionsNotInstalled reports that a tenant (or its owner invitation)
@@ -47,43 +48,6 @@ func (a *Manage) SetPermissions(permissions *Permissions) { a.permissions = perm
 // stays; inviting the owner or `tenant:permissions` syncs it again.
 var ErrPermissionsNotInstalled = errors.New("the tenant's permissions were not installed; run tenant:permissions")
 
-// installPermissions runs after a tenant was created and its store migrated.
-// An owner holds every permission synced before or after their invitation.
-func (a *Manage) installPermissions(ctx context.Context, tenant *domain.Tenant) error {
-	if a.permissions == nil || tenant == nil {
-		return nil
-	}
-	if err := a.permissions.Execute(ctx, tenant.ID); err != nil {
-		return fmt.Errorf("%w: %v", ErrPermissionsNotInstalled, err)
-	}
-	return nil
-}
-func (a *Manage) Create(ctx context.Context, name, slug string, ownerID uint) (*domain.Tenant, error) {
-	if a.SingleDeployment && ctx.Value(singleProvisionKey{}) != true {
-		return nil, domain.ErrForbidden
-	}
-	name = coredomain.CleanName(name)
-	slug, err := domain.NormalizeSlug(slug)
-	if err != nil || name == "" || len(name) > 200 {
-		return nil, domain.ErrInvalid
-	}
-	if err = creator(ctx, ownerID); err != nil {
-		return nil, err
-	}
-	connection := a.storage.SharedConnection()
-	if err = a.storage.Prepare(ctx, connection); err != nil {
-		return nil, err
-	}
-	tenant, err := a.tenants.Create(ctx, name, slug, connection, ownerID)
-	id := uint(0)
-	if tenant != nil {
-		id = tenant.ID
-	}
-	if err = a.done(ctx, "tenant.created", "tenant", id, name, err, after(map[string]any{"name": name, "slug": slug}), nil); err != nil {
-		return tenant, err
-	}
-	return tenant, a.installPermissions(ctx, tenant)
-}
 func (a *Manage) List(ctx context.Context) ([]domain.Tenant, error) { return a.tenants.List(ctx) }
 func (a *Manage) ListForUser(ctx context.Context, userID uint) ([]domain.Tenant, error) {
 	return a.tenants.ListForUser(ctx, userID)

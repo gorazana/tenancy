@@ -165,12 +165,22 @@ func TestMetadataCanBeEditedWhileAssignedTierIsInactive(t *testing.T) {
 	}
 }
 
-// Without an owner invitation the provider cannot invite: InviteOwner is
-// errs.Unsupported and writes nothing.
-func TestInviteOwnerWithoutOwnerInvitationIsUnsupported(t *testing.T) {
+// Without an owner invitation the provider cannot invite: every owner
+// action is errs.Unsupported (tenancy.accounts.unbound) and writes nothing.
+func TestOwnersWithoutOwnerInvitationAreUnsupported(t *testing.T) {
 	repo := &tierAdministrationRepository{}
 	admin := NewAdministration(repo, nil, &administrationLocks{})
-	if _, err := admin.InviteOwner(context.Background(), 1, "Owner", "owner@example.test"); errs.KindOf(err) != errs.Unsupported || repo.writes != 0 {
-		t.Fatalf("InviteOwner without invitation = %v (writes %d)", err, repo.writes)
+	owners := admin.Owners()
+	if _, err := owners.Invite(context.Background(), 1, "Owner", "owner@example.test"); errs.KindOf(err) != errs.Unsupported || !errs.Is(err, "tenancy.accounts.unbound") || repo.writes != 0 {
+		t.Fatalf("Invite without invitation = %v (writes %d)", err, repo.writes)
+	}
+	if _, err := owners.Pending(context.Background(), 1); errs.KindOf(err) != errs.Unsupported {
+		t.Fatalf("Pending without invitation = %v", err)
+	}
+	if _, err := owners.Renew(context.Background(), 1, 42); errs.KindOf(err) != errs.Unsupported {
+		t.Fatalf("Renew without invitation = %v", err)
+	}
+	if _, err := owners.SendReset(context.Background(), 1, "owner@example.test"); errs.KindOf(err) != errs.Unsupported {
+		t.Fatalf("SendReset without invitation = %v", err)
 	}
 }

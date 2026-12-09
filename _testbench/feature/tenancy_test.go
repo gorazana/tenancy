@@ -201,8 +201,11 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 	}
 	admin.requestBytes("POST", "/api/admin/tenants", "localhost", []byte(`{"name":"`+strings.Repeat("x", 65537)+`","slug":"large"}`), 413)
 	admin.request("GET", "/api/workspace", "localhost", nil, 409)
-	a := decodeTenant(t, admin.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "Tenant A", "slug": "tenant-a"}, 201))
-	b := decodeTenant(t, admin.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "Tenant B", "slug": "tenant-b"}, 201))
+	// The web address is required (ADR-23 R62.3).
+	admin.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "No host", "slug": "no-host"}, 422)
+	a := decodeTenant(t, admin.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "Tenant A", "slug": "tenant-a", "host": "tenant-a.example.test"}, 201))
+	b := decodeTenant(t, admin.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "Tenant B", "slug": "tenant-b", "host": "tenant-b.example.test"}, 201))
+	admin.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "Taken", "slug": "taken", "host": "tenant-a.example.test"}, 409)
 	if err := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant %d", a.ID)); err != nil {
 		t.Fatal(err)
 	}
@@ -241,13 +244,7 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 	}
 	// Each tenant's owner is invited through security.Accounts in the
 	// tenant's entered scope and accepts on the tenant's host choosing the
-	// password (ADR-23 R43, R59.4), so the domains are assigned first.
-	for _, assignment := range []struct {
-		tenant domain.Tenant
-		host   string
-	}{{a, "tenant-a.example.test"}, {b, "tenant-b.example.test"}} {
-		admin.request("POST", fmt.Sprintf("/api/admin/tenants/%d/domains", assignment.tenant.ID), "localhost", map[string]any{"host": assignment.host}, 204)
-	}
+	// password (ADR-23 R43, R59.4); the host was saved with the tenant.
 	sessions := map[uint]*apiClient{}
 	provision := func(tenant domain.Tenant, host, email string) {
 		t.Helper()

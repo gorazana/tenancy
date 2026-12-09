@@ -2,14 +2,15 @@ package controllers
 
 import (
 	"encoding/json"
+	"strings"
+	"testing"
+
 	corecontracts "github.com/gorazana/core/contracts"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/workspace/usecases"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/http/props"
-	"strings"
-	"testing"
 )
 
 // The runtime feature test verifies the actual response's platform shell,
@@ -23,7 +24,7 @@ func landlordRecord() recordInput {
 	return recordInput{
 		Details: contracts.TenantDetails{Tenant: domain.Tenant{ID: 1, Name: "A <script> tenant", Slug: "alpha", Status: "active", LicenseStatus: "active", Connection: "tenant_shared"}},
 		Profile: domain.Profile{Contact: "<script> contact", LogoPath: "private/logo.png"},
-		Can:     props.TenantAbilities{Update: true, Archive: true, AddDomain: true, RemoveDomain: true, ProvisionOwner: true, Migrate: true, Transfer: true},
+		Can:     props.TenantAbilities{Update: true, Archive: true, AddDomain: true, RemoveDomain: true, ManageOwners: true, Migrate: true, Transfer: true},
 		Shared:  "tenant_shared", Path: "/admin/tenants/1", Tab: "overview", OwnerReady: true,
 		Database: props.TenantDatabase{CanRunTransfer: true, CanIsolate: true},
 	}

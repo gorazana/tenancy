@@ -4,30 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+
 	contractshttp "github.com/goravel/framework/contracts/http"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
-	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/http/middleware"
 	"github.com/gorazana/tenancy/http/props"
 	"github.com/gorazana/tenancy/http/requests"
 	"github.com/gorazana/tenancy/usecases"
-	"strconv"
 )
 
 const landlordNamespace = "landlord_tenancy"
 
-// OwnerInviter invites a tenant's owner through security.accounts under the
-// tenant's operation lock (usecases.OwnerInvitation, ADR-23 R43).
-type OwnerInviter interface {
-	Available() bool
-	Invite(ctx context.Context, id uint, name, email string) (kernelscope.ActorID, error)
-}
-
 type LandlordController struct {
-	ownerInviter  OwnerInviter
 	admin         *usecases.Administration
 	manage        *usecases.Manage
 	transfer      *usecases.Transfer
@@ -70,7 +62,9 @@ type landlordView struct {
 // landlordAbilities are the operator's Gate answers for the Tenants workspace.
 type landlordAbilities struct {
 	Create, Update, Archive, AddDomain, RemoveDomain, Migrate, Transfer bool
-	ViewTiers, CreateTier, UpdateTier, DeleteTier                       bool
+	// ManageOwners is tenancy.owners.manage (ADR-23 R62.3, R62.4).
+	ManageOwners                                  bool
+	ViewTiers, CreateTier, UpdateTier, DeleteTier bool
 }
 
 // Old returns the flashed value for a field, or fallback.
@@ -103,7 +97,7 @@ func (c *LandlordController) open(ctx contractshttp.Context, ability, title, sec
 	return frame, landlordView{old: form.Old, can: landlordAbilities{
 		Create: allows("tenancy.tenants.create"), Update: allows("tenancy.tenants.update"), Archive: allows("tenancy.tenants.delete"),
 		AddDomain: allows("tenancy.domains.create"), RemoveDomain: allows("tenancy.domains.delete"),
-		Migrate: allows("tenancy.databases.migrate"), Transfer: allows("tenancy.databases.transfer"),
+		Migrate: allows("tenancy.databases.migrate"), Transfer: allows("tenancy.databases.transfer"), ManageOwners: allows("tenancy.owners.manage"),
 		ViewTiers: allows("tenancy.tiers.view"), CreateTier: allows("tenancy.tiers.create"),
 		UpdateTier: allows("tenancy.tiers.update"), DeleteTier: allows("tenancy.tiers.delete"),
 	}}, nil
@@ -171,6 +165,3 @@ func (c *LandlordController) SetJobs(jobs corecontracts.JobDispatcher) { c.jobs 
 
 // SetDatabases enables isolated tenant databases created on demand.
 func (c *LandlordController) SetDatabases(databases *usecases.Databases) { c.databases = databases }
-
-// SetOwnerInviter enables owner invitations on the people tab.
-func (c *LandlordController) SetOwnerInviter(owners OwnerInviter) { c.ownerInviter = owners }

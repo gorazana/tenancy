@@ -89,22 +89,28 @@ account, and migrate the tenant store:
 go run . artisan migrate
 go run . artisan modules:apply
 go run . artisan db:seed
-go run . artisan tenant:create --name "Acme" --slug acme \
-  --domain acme.localhost --owner-email admin@example.test   # = AUTH_SEED_EMAIL
+# --operator-email is the AUTH_SEED_EMAIL account
+go run . artisan tenant:create --name Acme --slug acme --domain acme.localhost \
+  --operator-email admin@example.test \
+  --owner-name Acme-owner --owner-email owner@acme.example
 go run . artisan tenant:migrate --all
 npm run dev
 ```
 
-`--owner-email` (optional) must name an active landlord account; on a fresh install that
-is the `AUTH_SEED_EMAIL` account. The seeded administrator receives explicit
-`tenancy.*` grants. With the default `.env.example` values (`APP_URL=http://localhost`,
+`--domain` (required) is the tenant's web address, saved with it.
+`--operator-email` (optional) must name an active landlord account given
+membership; on a fresh install that is the `AUTH_SEED_EMAIL` account.
+`--owner-name` and `--owner-email` (optional, both or neither) name the tenant
+owner to invite: the command prints "Invitation emailed to …", or, when no
+email was sent, the one-time invitation link on its own line. The seeded
+administrator receives explicit `tenancy.*` grants. With the default `.env.example` values (`APP_URL=http://localhost`,
 `APP_PORT=3000`), then:
 
 1. Open `http://localhost:3000/admin/tenants` and sign in with
    `AUTH_SEED_EMAIL` and `AUTH_SEED_PASSWORD`.
 2. Open the tenant, go to the People tab and invite the tenant owner (or name
-   the owner when you create the tenant). The identity provider emails the
-   invitation.
+   the owner when you create the tenant). The invitation link is shown once
+   and emailed when mail is delivered.
 3. The owner opens the invitation link, chooses their own password and signs
    in on `http://acme.localhost:3000/login`.
 
@@ -133,7 +139,7 @@ ADR-23 R39):
 
 | Binding | Port | Use |
 | --- | --- | --- |
-| `security.accounts` | Optional `Accounts` | Operator lookups (`Find`, `ByEmail` in installation scope) and owner invitations (`Invite` with `Owner: true` in the tenant's scope) |
+| `security.accounts` | Optional `Accounts` | Operator lookups (`Find`, `ByEmail` in installation scope), owner invitations (`Invite` with `Owner: true` in the tenant's scope) and owner links (`Pending`, `Link`, ADR-23 R62) |
 | `security.catalogue` | Optional `Catalogue` | A new tenant's permission catalogue, synced by core's `authz.SyncCatalogues` in its scope |
 
 Requests read the actor from `scope.From(ctx).Actor`; an installation request
@@ -545,8 +551,10 @@ registering module. Tenancy syncs a tenant's catalogue with core's
 lock (ADR-23 R42). It is a no-op without a bound `security.catalogue`:
 
 - when a tenant is created, by every path (`/admin/tenants`,
-  `POST /api/admin/tenants`, `tenant:create`), after its store is migrated;
-- after its owner is invited.
+  `POST /api/admin/tenants`, `tenant:create`, all through
+  `Administration.Create`), after its store is migrated and before its owner
+  is invited, under the new tenant's exclusive lock;
+- after an owner is invited from the People tab.
 
 Syncing never removes a permission or a grant. The tenant's owner holds every
 permission of the tenant's catalogue, synced before or after the invitation
@@ -562,22 +570,33 @@ end. Accounts other than the owner hold only what they are granted.
 ### Tenant owner
 
 Tenants need no seeding: the first account is the tenant owner, invited
-through `security.accounts` (ADR-23 R43).
+through `security.accounts` (ADR-23 R43, R62). Nobody but the owner ever
+sees or chooses the owner's password: operators work with one-time links.
 
-- The operator gives only a name and an email, on the create form or the
-  People tab (`POST /admin/tenants/{id}/owner/invitation`). Tenancy calls
-  `Accounts.Invite(ctx, security.Invitation{Name, Email, Owner: true})` in the
-  tenant's scope and store, under its exclusive operation lock. The provider
-  creates the account with owner standing and sends its own invitation; the
-  owner chooses a password there. No password crosses the port, and none is
-  shown, flashed or returned.
-- A provider that cannot invite answers `errs.Unsupported`: the People tab
-  says invitations are unavailable, and a tenant created with an owner is
-  still created; the response says no invitation was sent. An email already
-  in the tenant answers `errs.Conflict` and that account is not changed.
-- Owner recovery is the provider's own password reset. Tenancy no longer
-  shows the owner or resets their password.
-- The invitation is audited (`tenancy.owner.invitation_requested`).
+- A tenant is created with its web address (required) and, optionally, the
+  owner to invite (name and email, `tenancy.owners.manage`): one
+  `Administration.Create` call saves the tenant and its primary domain in one
+  transaction, then, under the new tenant's exclusive lock, syncs its
+  catalogue and calls `Accounts.Invite(ctx, security.Invitation{Name, Email,
+  Owner: true})` in the tenant's scope and store. The tenant stays whatever
+  the invitation answers; the answer is reported (`mailed`, `link`,
+  `not_sent` with the error code, or `none`).
+- The invitation link is shown once to the creator (web: on the next page,
+  with a copy button; API: `owner_invitation.link` for a person, never for an
+  API credential; `tenant:create`: printed when not emailed) and emailed when
+  mail is delivered. It is never stored, logged, audited or flashed other
+  than through `corehttp.FlashSecret`.
+- The People tab (`tenancy.owners.manage` and `tenancy.tenants.view`) lists
+  pending owner invitations and reset links (name, email, expiry; never the
+  link). **New link** shows a fresh link once and stops every earlier one,
+  **Withdraw** deletes the invited account, **Send reset link** issues a
+  password reset link to an active owner (any other address is refused) and
+  **Cancel reset link** withdraws it. Not offered for archived or
+  platform-site tenants, nor while `security.accounts` is unbound.
+- Operator actions are audited in the installation audit without any secret:
+  `tenancy.owner.invited`, `tenancy.owner.link_issued`,
+  `tenancy.owner.link_revoked`, `tenancy.owner.reset_link_issued` (subject the
+  tenant, metadata `account`, `purpose`, `mailed`).
 - No landlord identity or sample user is copied into the tenant. Later tenant
   users and roles are managed through the provider's administration on the tenant
   host.
@@ -1000,7 +1019,8 @@ SEARCH_CONCURRENCY=4   # previous search parallelism
   unknown host costs no query. Only "not found" is remembered: never a
   landlord error (503) or a found tenant. `Tenants.Enter` always reads the
   tenant again under its lock.
-- **Invalidation.** `Manage.AddDomain` drops the host (whatever the outcome);
+- **Invalidation.** `Manage.AddDomain` and `Administration.Create` drop the
+  host (whatever the outcome);
   registering a database profile, and `forget`, drop the name. A lookup that
   started before such a drop never stores its miss (generation counter).
   Removing a domain or changing a tenant needs nothing, because only misses
@@ -1035,7 +1055,11 @@ identify tenants inside authorised landlord management.
 | GET | `/admin/tenants/{id}` | `tenancy.tenants.show` | `tenancy.tenants.view` |
 | GET | `/admin/tenants/{id}/edit` | `tenancy.tenants.edit` | `tenancy.tenants.update` |
 | POST | `/admin/tenants/{id}` | `tenancy.tenants.update` | `tenancy.tenants.update` |
-| POST | `/admin/tenants/{id}/owner/invitation` | `tenancy.tenants.owner_invitation` | `tenancy.tenants.update` |
+| POST | `/admin/tenants/{id}/owner/invitation` | `tenancy.tenants.owner_invitation` | `tenancy.owners.manage` + `tenancy.tenants.view` |
+| POST | `/admin/tenants/{id}/owner/invitation/renew` | `tenancy.tenants.owner_invitation_renew` | `tenancy.owners.manage` + `tenancy.tenants.view` |
+| POST | `/admin/tenants/{id}/owner/invitation/withdraw` | `tenancy.tenants.owner_invitation_withdraw` | `tenancy.owners.manage` + `tenancy.tenants.view` |
+| POST | `/admin/tenants/{id}/owner/reset` | `tenancy.tenants.owner_reset` | `tenancy.owners.manage` + `tenancy.tenants.view` |
+| POST | `/admin/tenants/{id}/owner/reset/cancel` | `tenancy.tenants.owner_reset_cancel` | `tenancy.owners.manage` + `tenancy.tenants.view` |
 | POST | `/admin/tenants/{id}/profile` | `tenancy.tenants.profile` | `tenancy.tenants.update` |
 | GET | `/admin/tenants/{id}/logo` | `tenancy.logos.show` | `tenancy.tenants.view` |
 | POST | `/admin/tenants/{id}/logo` | `tenancy.logos.store` | `tenancy.tenants.update` |
@@ -1076,7 +1100,7 @@ unknown fields.
 | Method | Path | Body | Permission |
 | --- | --- | --- | --- |
 | GET | `/api/admin/tenants` | | `tenancy.tenants.view` |
-| POST | `/api/admin/tenants` | `{"name","slug","owner_id"?}` | `tenancy.tenants.create` |
+| POST | `/api/admin/tenants` | `{"name","slug","host","owner_name"?,"owner_email"?,"operator_id"?}`; `201` with `owner_invitation` when an owner is named | `tenancy.tenants.create`; owner fields `tenancy.owners.manage`; another `operator_id` `tenancy.members.create` |
 | GET | `/api/admin/tenants/{id}` | | `tenancy.tenants.view` |
 | POST | `/api/admin/tenants/{id}/domains` | `{"host"}` | `tenancy.domains.create` |
 | POST | `/api/admin/tenants/{id}/members` | `{"user_id"}` | `tenancy.members.create` |

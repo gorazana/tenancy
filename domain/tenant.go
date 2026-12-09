@@ -49,6 +49,8 @@ var (
 	// ErrPlatformSite refuses archiving, suspending or withdrawing the licence
 	// of the reserved tenant that holds the platform's public site.
 	ErrPlatformSite = fmt.Errorf("%w: the platform site tenant is reserved for the public site", ErrConflict)
+	// ErrHostTaken refuses a host that is already bound to a tenant.
+	ErrHostTaken = fmt.Errorf("%w: the host is bound to another tenant", ErrConflict)
 )
 
 // PurposePlatformSite marks the one reserved internal tenant whose primary

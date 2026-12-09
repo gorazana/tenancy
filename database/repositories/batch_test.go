@@ -19,7 +19,7 @@ func TestTenantsByIDEqualsGetForEachTenant(t *testing.T) {
 	}
 	ids := []uint{}
 	for i, name := range []string{"Alpha", "Beta", "Gamma"} {
-		input := contracts.TenantInput{Name: name, Slug: "tenant-" + string(rune('a'+i)), OwnerID: 41, LicenseStatus: domain.LicenseActive}
+		input := contracts.TenantInput{Name: name, Slug: "tenant-" + string(rune('a'+i)), OperatorID: 41, LicenseStatus: domain.LicenseActive}
 		if i == 1 {
 			input.TierCode = "gold"
 		}

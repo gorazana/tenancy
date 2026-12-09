@@ -92,10 +92,15 @@ type TenantDrawer struct {
 	LicenseOptions []Option       `json:"license_options"`
 	CanIsolate     bool           `json:"can_isolate"`
 	Servers        []ServerOption `json:"servers"`
+	// OwnerFields offers the optional owner to invite: the operator holds
+	// tenancy.owners.manage and an identity provider is bound (ADR-23 R62.3).
+	OwnerFields bool `json:"owner_fields"`
 }
 type TenantForm struct {
-	Name            string `json:"name"`
-	Slug            string `json:"slug"`
+	Name string `json:"name"`
+	Slug string `json:"slug"`
+	// Host is the new tenant's required web address (ADR-23 R62.3).
+	Host            string `json:"host"`
 	TierCode        string `json:"tier_code"`
 	LicenseStatus   string `json:"license_status"`
 	LicenseStartsAt string `json:"license_starts_at"`

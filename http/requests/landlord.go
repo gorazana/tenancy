@@ -107,7 +107,7 @@ type TenantOwner struct{ Name, Email string }
 func ParseTenantOwner(ctx contractshttp.Context) (TenantOwner, error) {
 	in := TenantOwner{Name: strings.TrimSpace(ctx.Request().Input("owner_name")), Email: strings.ToLower(strings.TrimSpace(ctx.Request().Input("owner_email")))}
 	fields := map[string]string{}
-	if in.Name == "" || len(in.Name) > 100 {
+	if in.Name == "" || len([]rune(in.Name)) > 200 {
 		fields["owner_name"] = corehttp.Text(ctx, "tenancy.enter_an_owner_name_of_up", nil)
 	}
 	address, err := mail.ParseAddress(in.Email)

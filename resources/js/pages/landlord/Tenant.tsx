@@ -17,7 +17,7 @@ import { formatDate, sentence } from '@core/lib/format'
 import type { SharedProps } from '@core/types/page'
 import type { TenantPage } from '../../types/generated'
 import { RecordForm, Confirmation } from '../../components/RecordForm'
-import { OwnerSection } from '../../components/TenantOwner'
+import { LinkReveal, OwnerSection } from '../../components/TenantOwner'
 import { TenantDatabase } from '../../components/TenantDatabase'
 import { TenantProfile } from '../../components/TenantProfile'
 export default function Tenant(p: TenantPage) {
@@ -171,6 +171,7 @@ export default function Tenant(p: TenantPage) {
           action={{ label: t('tenancy.open_lifecycle'), href: `${p.path}?tab=lifecycle` }}
         />
       )}
+      {p.link_reveal && <LinkReveal reveal={p.link_reveal} />}
       <div className="ui-record-layout">
         <div className="ui-record-main" key={`${p.path}:${p.tab}`}>
           {p.tab === 'overview' && (
@@ -358,7 +359,7 @@ export default function Tenant(p: TenantPage) {
               ) : (
                 <EmptyState compact title={t('tenancy.no_platform_operators_assigned')} />
               )}
-              {p.editable && p.can.provision_owner && <OwnerSection page={p} />}
+              {p.editable && p.can.manage_owners && <OwnerSection page={p} />}
             </Panel>
           )}
           {p.tab === 'database' && p.database && (

@@ -9,7 +9,7 @@ import (
 	"github.com/gorazana/tenancy/domain"
 )
 
-// ADR-23 R59.8.2: who may create a tenant, and when OwnerID may be 0.
+// ADR-23 R59.8.2: who may create a tenant, and when OperatorID may be 0.
 func TestCreatorRules(t *testing.T) {
 	// Core puts System in a command's scope (ADR-23 R59.10); only a test
 	// builds it, with scope.With.

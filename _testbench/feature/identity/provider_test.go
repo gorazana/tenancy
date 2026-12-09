@@ -34,14 +34,20 @@ func TestAlternativeProviderTenantMembershipAndRealmIsolation(t *testing.T) {
 	router, _ := fixture.LandlordRoute(t, app, fixture.OperatorEmail)
 	landlord := featuretest.New(t, router, "localhost")
 	landlord.JSON("GET", "/api/admin/tenants", nil, 200)
+	// One call creates the tenant with its web address and invites its
+	// owner (ADR-23 R62.3); the link is returned to the person who asked.
 	create := func(name, slug, host string) uint {
 		t.Helper()
-		response := landlord.JSON("POST", "/api/admin/tenants", map[string]any{"name": name, "slug": slug}, 201)
+		response := landlord.JSON("POST", "/api/admin/tenants", map[string]any{"name": name, "slug": slug, "host": host,
+			"owner_name": "Synthetic owner", "owner_email": "owner-" + slug + "@example.test"}, 201)
 		id := featuretest.ID(response["tenant"])
 		if id == 0 {
 			t.Fatalf("tenant was not created: %v", response)
 		}
-		landlord.JSON("POST", fmt.Sprintf("/api/admin/tenants/%d/domains", id), map[string]any{"host": host}, 204)
+		invitation, _ := response["owner_invitation"].(map[string]any)
+		if status := invitation["status"]; (status != "mailed" && status != "link") || invitation["link"] == "" || invitation["link"] == nil {
+			t.Fatalf("owner invitation of %s: %v", slug, response)
+		}
 		return id
 	}
 	first := create("First organisation", "first", "first.example.test")
@@ -84,12 +90,15 @@ func TestAlternativeProviderTenantMembershipAndRealmIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []uint{first, second} {
+	for id, slug := range map[uint]string{first: "first", second: "second"} {
 		ctx, release := fixture.Enter(t, kernelscope.TenantID(id))
-		owner, err := accounts.Invite(ctx, security.Invitation{Name: "Synthetic owner", Email: fmt.Sprintf("owner-%d@example.test", id), Owner: true})
+		owner, found, err := accounts.ByEmail(ctx, "owner-"+slug+"@example.test")
+		if err == nil && (!found || owner.Active || !owner.Owner) {
+			t.Fatalf("invited owner of %s: %+v (found %v)", slug, owner, found)
+		}
 		if err == nil {
 			// An invited account holds nothing until accepted (ADR-23 R59.7.1).
-			err = identity.Accept(ctx, owner)
+			err = identity.Accept(ctx, owner.ID)
 		}
 		release()
 		if err != nil {

@@ -3,15 +3,22 @@ package requests
 import (
 	"encoding/json"
 	"errors"
-	contractshttp "github.com/goravel/framework/contracts/http"
 	"io"
 	"strconv"
+
+	contractshttp "github.com/goravel/framework/contracts/http"
 )
 
+// Create is a tenant creation (ADR-23 R62.3): host is required; owner_name
+// and owner_email name the tenant owner to invite; operator_id is the
+// installation account given membership (SEC-012), the caller by default.
 type Create struct {
-	Name    string `json:"name"`
-	Slug    string `json:"slug"`
-	OwnerID uint   `json:"owner_id,omitempty"`
+	Name       string `json:"name"`
+	Slug       string `json:"slug"`
+	Host       string `json:"host"`
+	OwnerName  string `json:"owner_name,omitempty"`
+	OwnerEmail string `json:"owner_email,omitempty"`
+	OperatorID uint   `json:"operator_id,omitempty"`
 }
 type Select struct {
 	TenantID uint `json:"tenant_id"`

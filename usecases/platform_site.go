@@ -110,7 +110,7 @@ func (p *PlatformSite) ensure(ctx context.Context, operatorID uint, name string)
 		if attempt > 1 {
 			slug = fmt.Sprintf("%s-%d", PlatformSiteSlug, attempt)
 		}
-		tenant, err = p.admin.Create(ctx, TenantInput{Name: name, Slug: slug, OwnerID: operatorID, LicenseStatus: domain.LicenseActive, Purpose: domain.PurposePlatformSite})
+		tenant, _, err = p.admin.Create(ctx, TenantInput{Name: name, Slug: slug, OperatorID: operatorID, LicenseStatus: domain.LicenseActive, Purpose: domain.PurposePlatformSite})
 		if !errors.Is(err, domain.ErrConflict) || tenant != nil {
 			break
 		}

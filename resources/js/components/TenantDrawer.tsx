@@ -94,19 +94,24 @@ export function TenantDrawer({ drawer }: { drawer: Model }) {
               help={(drawer.creating?t('tenancy.filled_in_from_the_tenant_name'):'')+t('tenancy.lowercase_letters_numbers_and_hyphens')}
               error={form.errors.slug}
               onChange={e=>{const value=e.target.value;following.current=!value||value===slugify(form.data.name);form.setData('slug',value)}}/>
-
+            {drawer.creating && (
+              <Field id="host" name="host" label={t('tenancy.web_address')} value={form.data.host}
+                required maxLength={253} autoComplete="off" spellCheck={false} inputMode="url"
+                help={t('tenancy.web_address_help')} error={form.errors.host}
+                onChange={(e) => form.setData('host', e.target.value)} />
+            )}
           </div>
         </DrawerSection>
-        {drawer.creating && (
+        {drawer.creating && drawer.owner_fields && (
           <DrawerSection aria-labelledby="tenant-owner">
             <DrawerSectionHeader glyph="tenant" titleId="tenant-owner" title={t('tenancy.tenant_owner')}
               description={t('tenancy.owner_invitation_optional')}/>
             <div className="ui-form-grid">
               <Field id="owner_name" name="owner_name" label={t('tenancy.name')} value={form.data.owner_name}
-                maxLength={100} autoComplete="off" error={form.errors.owner_name}
+                maxLength={200} autoComplete="off" error={form.errors.owner_name}
                 onChange={(e) => form.setData('owner_name', e.target.value)} />
               <Field id="owner_email" name="owner_email" label={t('tenancy.email')} type="email" value={form.data.owner_email}
-                maxLength={255} autoComplete="off" error={form.errors.owner_email}
+                maxLength={254} autoComplete="off" error={form.errors.owner_email}
                 onChange={(e) => form.setData('owner_email', e.target.value)} />
             </div>
           </DrawerSection>

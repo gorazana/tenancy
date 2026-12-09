@@ -15,7 +15,6 @@ import (
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
-	"github.com/gorazana/core/kernel/errs"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/providers"
@@ -99,13 +98,12 @@ func restore() {
 	configured.previous = map[string]savedEnv{}
 }
 
-// Seed creates the synthetic tenant featuretest.BrowserTenantHost through
-// tenancy's create use case (the one the landlord route calls), as System
-// with no operator (R59.8.2), and gives it that host. The owner
-// featuretest.BrowserOwnerEmail is then invited through security.accounts
-// exactly as in production (R43), by the owner invitation the people tab
-// uses: the invitation link needs the tenant's host. Without accounts, or
-// with a provider that cannot invite, the tenant is still created. A tenant
+// Seed creates the synthetic tenant featuretest.BrowserTenantHost with its
+// owner featuretest.BrowserOwnerEmail through tenancy's one create use case
+// (ADR-23 R62.3), as System with no operator (R59.8.2): the tenant, its host
+// and the owner invitation in one Administration.Create call, as in
+// production (R43). Without accounts, or with a provider that cannot
+// invite, the tenant is still created and no invitation is sent. A tenant
 // already on the host is kept.
 func Seed(t *testing.T, app foundation.Application) {
 	t.Helper()
@@ -128,28 +126,23 @@ func Seed(t *testing.T, app foundation.Application) {
 	if err != nil {
 		t.Fatalf("tenancy browser seed: %v", err)
 	}
-	manage, err := resolve[*usecases.Manage](app, providers.ManageBinding)
-	if err != nil {
-		t.Fatalf("tenancy browser seed: %v", err)
-	}
-	tenant, err := admin.Create(ctx, usecases.TenantInput{Name: TenantName, Slug: TenantSlug})
+	tenant, outcome, err := admin.Create(ctx, usecases.TenantInput{Name: TenantName, Slug: TenantSlug, Host: featuretest.BrowserTenantHost, OwnerName: OwnerName, OwnerEmail: featuretest.BrowserOwnerEmail})
 	if tenant == nil {
 		t.Fatalf("tenancy browser seed: create tenant: %v", err)
 	}
 	if err != nil && !errors.Is(err, usecases.ErrPermissionsNotInstalled) {
 		t.Fatalf("tenancy browser seed: create tenant: %v", err)
 	}
-	if err := manage.AddDomain(ctx, tenant.ID, featuretest.BrowserTenantHost); err != nil {
-		t.Fatalf("tenancy browser seed: add domain: %v", err)
-	}
-	// The invitation link names the tenant's host, so the owner is invited
-	// once the tenant has its domain, through the owner invitation that
-	// creation and the people tab use.
-	if _, err := admin.InviteOwner(ctx, tenant.ID, OwnerName, featuretest.BrowserOwnerEmail); err != nil {
-		if errs.KindOf(err) != errs.Unsupported && !errors.Is(err, usecases.ErrPermissionsNotInstalled) {
-			t.Fatalf("tenancy browser seed: invite owner: %v", err)
+	switch outcome.Status {
+	case usecases.OwnerNotSent:
+		if !outcome.Unsupported {
+			t.Fatalf("tenancy browser seed: invite owner: %s", outcome.Reason)
 		}
-		t.Logf("tenancy browser seed: invite owner: %v", err)
+		t.Logf("tenancy browser seed: no owner invitation: %s", outcome.Reason)
+	case usecases.OwnerLink:
+		// The identity provider's own seed step accepts the invitation from
+		// captured mail; a link that was not mailed is never logged.
+		t.Log("tenancy browser seed: the owner invitation was not mailed")
 	}
 }
 

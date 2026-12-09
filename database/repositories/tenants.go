@@ -140,10 +140,10 @@ func conflict(err error) error {
 }
 
 func (r *Tenants) Create(ctx context.Context, name, slug, connection string, ownerID uint) (*domain.Tenant, error) {
-	return r.CreateTenant(ctx, contracts.TenantInput{Name: name, Slug: slug, OwnerID: ownerID, LicenseStatus: domain.LicenseActive}, connection)
+	return r.CreateTenant(ctx, contracts.TenantInput{Name: name, Slug: slug, OperatorID: ownerID, LicenseStatus: domain.LicenseActive}, connection)
 }
 func (r *Tenants) CreateTenant(ctx context.Context, in contracts.TenantInput, connection string) (*domain.Tenant, error) {
-	name, slug, ownerID := in.Name, in.Slug, in.OwnerID
+	name, slug, ownerID := in.Name, in.Slug, in.OperatorID
 	if in.LicenseStatus == "" {
 		in.LicenseStatus = domain.LicenseActive
 	}
@@ -152,6 +152,12 @@ func (r *Tenants) CreateTenant(ctx context.Context, in contracts.TenantInput, co
 	// Only System work creates a tenant without an operator (ADR-23 R59.8.2).
 	if err != nil || name == "" || len(name) > 200 || (ownerID == 0 && kernelscope.From(ctx).Actor.Kind != kernelscope.System) {
 		return nil, domain.ErrInvalid
+	}
+	host := ""
+	if in.Host != "" {
+		if host, err = domain.NormalizeHost(in.Host); err != nil {
+			return nil, domain.ErrInvalid
+		}
 	}
 	if connection == "" {
 		connection = r.shared
@@ -184,6 +190,17 @@ func (r *Tenants) CreateTenant(ctx context.Context, in contracts.TenantInput, co
 		record := &entities.Tenant{Name: name, Slug: normalized, Status: domain.StatusActive, Connection: connection, Version: 1, TierCode: in.TierCode, LicenseStatus: in.LicenseStatus, LicenseStartsAt: in.LicenseStartsAt, LicenseEndsAt: in.LicenseEndsAt, Purpose: in.Purpose}
 		if err := tx.Create(record); err != nil {
 			return conflict(err)
+		}
+		if host != "" {
+			// The first domain is saved with the tenant (ADR-23 R62.3): a
+			// host bound meanwhile rolls the tenant back.
+			result, err := tx.Exec("INSERT INTO tenant_domains (host,tenant_id,is_primary) VALUES (?,?,?) ON CONFLICT (host) DO NOTHING", host, record.ID, true)
+			if err != nil {
+				return conflict(err)
+			}
+			if result.RowsAffected == 0 {
+				return domain.ErrHostTaken
+			}
 		}
 		if ownerID != 0 {
 			if err := tx.Create(&entities.Membership{TenantID: record.ID, UserID: ownerID}); err != nil {

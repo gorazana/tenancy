@@ -26,11 +26,15 @@ var AuditTypes = []audit.Type{
 	{Name: "tenancy.database.migrated", Version: 1},
 	{Name: "tenancy.database.transferred", Version: 1},
 	{Name: "tenancy.resolution.failed", Version: 1},
-	// PWD-01: the owner was created, or given a new temporary password, by an
-	// operator. The password itself is never recorded.
+	// Released history: an owner account created by an operator before
+	// ADR-23 R43.
 	{Name: "tenancy.owner.provisioned", Version: 1},
-	{Name: "tenancy.owner.password_reset", Version: 1},
-	{Name: "tenancy.owner.invitation_requested", Version: 1},
+	// ADR-23 R62.5: an operator's owner invitation and link actions, with
+	// the account, purpose and whether it was mailed; never a link.
+	{Name: "tenancy.owner.invited", Version: 1},
+	{Name: "tenancy.owner.link_issued", Version: 1},
+	{Name: "tenancy.owner.link_revoked", Version: 1},
+	{Name: "tenancy.owner.reset_link_issued", Version: 1},
 }
 
 // Recorder records Tenancy events; its zero value records nothing.

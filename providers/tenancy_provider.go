@@ -169,6 +169,12 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 			return nil, err
 		}
 		admin.SetOwners(owners)
+		admin.SetLandlordHosts(middleware.LandlordHosts(app.MakeConfig().Get("tenancy.landlord_domains").([]string)))
+		resolve, err := makeService[*usecases.Resolve](app, ResolveBinding)
+		if err != nil {
+			return nil, err
+		}
+		admin.SetHostAdded(resolve.ForgetHost)
 		if profiles, ok := repo.(contracts.ProfileRepository); ok {
 			admin.SetProfiles(profiles, storage.LogoFiles{Disk: func() contractsfilesystem.Driver {
 				return corefilesystem.Disk(facades.Config().GetString("tenancy.logo_disk", "local"))
@@ -301,6 +307,7 @@ func ownerInvitation(app foundation.Application) (*usecases.OwnerInvitation, err
 	}
 	owners := usecases.NewOwnerInvitationResolving(repo, manager, locks, func() security.Accounts { return boundAccounts(app) })
 	owners.SetPermissions(permissions)
+	owners.Recorder = auditRecorder()
 	return owners, nil
 }
 
@@ -349,6 +356,11 @@ func newController(app foundation.Application) (any, error) {
 	}
 	landlord := middleware.LandlordHosts(app.MakeConfig().Get("tenancy.landlord_domains").([]string))
 	controller := controllers.NewController(manage, resolve, transfer, recordedMigrate(usecases.NewMigrate(repo, manager, locks)), landlord)
+	admin, err := makeService[*usecases.Administration](app, AdministrationBinding)
+	if err != nil {
+		return nil, err
+	}
+	controller.SetAdministration(admin)
 	databases, err := makeService[*usecases.Databases](app, DatabasesBinding)
 	if err != nil {
 		return nil, err
@@ -377,11 +389,6 @@ func newLandlordController(app foundation.Application) (any, error) {
 	names := coredatabase.ConnectionNames(app.MakeConfig())
 	landlord := middleware.LandlordHosts(app.MakeConfig().Get("tenancy.landlord_domains").([]string))
 	controller := controllers.NewLandlordController(admin, manage, transfer, recordedMigrate(usecases.NewMigrate(repo, manager, locks)), names, manager.SharedConnection(), landlord)
-	owners, err := ownerInvitation(app)
-	if err != nil {
-		return nil, err
-	}
-	controller.SetOwnerInviter(owners)
 	databases, err := makeService[*usecases.Databases](app, DatabasesBinding)
 	if err != nil {
 		return nil, err

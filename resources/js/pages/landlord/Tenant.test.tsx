@@ -116,7 +116,7 @@ const props: TenantPage = {
     archive: true,
     add_domain: true,
     remove_domain: true,
-    provision_owner: true,
+    manage_owners: true,
     migrate: true,
     transfer: true,
   },
@@ -249,6 +249,40 @@ describe('Tenant record', () => {
       { owner_name: 'Owner', owner_email: 'owner@example.test' },
       expect.any(Object),
     )
+  })
+  // ADR-23 R62.4: pending owner invitations are listed without any link,
+  // with New link and Withdraw; a reset link goes to an active owner.
+  it('lists pending owner invitations and offers new links, withdrawal and reset links', () => {
+    vi.mocked(router.post).mockClear()
+    show({
+      tab: 'people',
+      owners: {
+        invitations: [{ account: 42, name: 'Ada Owner', email: 'ada@example.test', issued_at: '2026-12-08T09:00:00Z', expires_at: '2026-12-15T09:00:00Z' }],
+        resets: [{ account: 43, name: 'Bo Owner', email: 'bo@example.test', issued_at: '2026-12-08T09:00:00Z', expires_at: '2026-12-09T09:00:00Z' }],
+      },
+    })
+    const section = screen.getByRole('region', { name: /^Organisation owner/ })
+    expect(within(section).getByText('Ada Owner')).toBeInTheDocument()
+    expect(section.innerHTML).not.toMatch(/https?:\/\//)
+    fireEvent.click(within(section).getByRole('button', { name: 'New link: ada@example.test' }))
+    expect(router.post).toHaveBeenCalledWith('/admin/tenants/1/owner/invitation/renew', { account: '42' }, expect.any(Object))
+    fireEvent.click(within(section).getByRole('button', { name: /^Cancel reset link: bo@example.test/ }))
+    expect(router.post).toHaveBeenCalledWith('/admin/tenants/1/owner/reset/cancel', { account: '43' }, expect.any(Object))
+    fireEvent.change(within(section).getByLabelText(/^Email of the owner/), { target: { value: 'ada@example.test' } })
+    fireEvent.click(within(section).getByRole('button', { name: 'Send reset link' }))
+    expect(router.post).toHaveBeenCalledWith('/admin/tenants/1/owner/reset', { reset_email: 'ada@example.test' }, expect.any(Object))
+  })
+  it('shows a link just issued once, on any tab, with a copy button', () => {
+    show({
+      tab: 'overview',
+      link_reveal: { name: 'Ada Owner', email: 'ada@example.test', purpose: 'invitation', url: 'https://north.example.test/invitation/one-time-secret', expires_at: '2026-12-15T09:00:00Z', mailed: false },
+    })
+    const reveal = screen.getByRole('region', { name: /ada@example.test/ })
+    expect(within(reveal).getByText('https://north.example.test/invitation/one-time-secret')).toBeInTheDocument()
+    expect(within(reveal).getByRole('button', { name: /Copy link/ })).toBeInTheDocument()
+    cleanup()
+    show({ tab: 'overview' })
+    expect(screen.queryByText(/one-time-secret/)).not.toBeInTheDocument()
   })
   it('marks the primary domain and offers to make another one primary', async () => {
     vi.mocked(router.post).mockClear()

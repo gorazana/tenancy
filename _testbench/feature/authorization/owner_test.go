@@ -9,6 +9,7 @@ import (
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
 	kernelscope "github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/tenancy/contracts"
 )
 
 func TestTenantCreatorCannotAssignAnotherOwner(t *testing.T) {
@@ -49,11 +50,26 @@ func TestTenantCreatorCannotAssignAnotherOwner(t *testing.T) {
 		}
 		creator = fixture.Accept(t, app, "localhost", email, "Creator-fixture-only-731!")
 	}
-	// SEC-012: naming another owner would grant that person membership.
+	// SEC-012: naming another operator would grant that person membership.
 	creator.JSON(http.MethodPost, "/api/admin/tenants", map[string]any{
-		"name": "Other owner", "slug": "other-owner", "owner_id": uint(operator.ID),
+		"name": "Other operator", "slug": "other-operator", "host": "other-operator.example.test", "operator_id": uint(operator.ID),
 	}, http.StatusForbidden)
+	// ADR-23 R62.3: owner fields need tenancy.owners.manage; nothing is
+	// created without it.
 	creator.JSON(http.MethodPost, "/api/admin/tenants", map[string]any{
-		"name": "Own tenant", "slug": "own-tenant",
+		"name": "Owned tenant", "slug": "owned-tenant", "host": "owned-tenant.example.test",
+		"owner_name": "Owner", "owner_email": "owner@owned-tenant.example.test",
+	}, http.StatusForbidden)
+	repository, err := facades.Resolve[contracts.Repository](contracts.RepositoryBinding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"other-operator.example.test", "owned-tenant.example.test"} {
+		if tenant, err := repository.FindByHost(t.Context(), host); err == nil || tenant != nil {
+			t.Fatalf("a refused creation saved a tenant on %s: %+v %v", host, tenant, err)
+		}
+	}
+	creator.JSON(http.MethodPost, "/api/admin/tenants", map[string]any{
+		"name": "Own tenant", "slug": "own-tenant", "host": "own-tenant.example.test",
 	}, http.StatusCreated)
 }

@@ -71,8 +71,8 @@ func TestTenantPrimaryDomain(t *testing.T) {
 		client.request("POST", "/api/login", "localhost", map[string]any{"email": "primary-domain@example.test", "password": password}, 200)
 		client.request("GET", "/api/me", "localhost", nil, 200)
 	}
-	first := decodeTenant(t, client.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "First", "slug": "first"}, 201))
-	second := decodeTenant(t, client.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "Second", "slug": "second"}, 201))
+	first := decodeTenant(t, client.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "First", "slug": "first", "host": "created-first.example.test"}, 201))
+	second := decodeTenant(t, client.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "Second", "slug": "second", "host": "created-second.example.test"}, 201))
 	pool, err := facades.Orm().DB()
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +94,14 @@ func TestTenantPrimaryDomain(t *testing.T) {
 			flags[host] = primary
 		}
 		return flags
+	}
+	// Creation saves each tenant's primary domain (ADR-23 R62.3).
+	if got := primaries(); fmt.Sprint(got) != "map[created-first.example.test:true created-second.example.test:true]" {
+		t.Fatalf("created domains = %v", got)
+	}
+	// The upgrade below starts from domains stored before the flag existed.
+	if _, err = pool.Exec("DELETE FROM tenant_domains"); err != nil {
+		t.Fatal(err)
 	}
 
 	// Upgrade: domains stored before the flag existed get their lexically

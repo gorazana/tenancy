@@ -3,19 +3,23 @@ package controllers
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
+	"time"
+
 	contractshttp "github.com/goravel/framework/contracts/http"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/requestcontext"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/http/middleware"
 	"github.com/gorazana/tenancy/http/props"
 	"github.com/gorazana/tenancy/http/requests"
 	"github.com/gorazana/tenancy/usecases"
-	"strconv"
-	"time"
 )
 
 type Controller struct {
+	admin     *usecases.Administration
 	manage    *usecases.Manage
 	resolve   *usecases.Resolve
 	transfer  *usecases.Transfer
@@ -23,6 +27,10 @@ type Controller struct {
 	migrate   *usecases.Migrate
 	landlord  map[string]bool
 }
+
+// SetAdministration routes tenant creation through Administration.Create,
+// the only creation use case (ADR-23 R62.3).
+func (c *Controller) SetAdministration(admin *usecases.Administration) { c.admin = admin }
 
 // SetDatabases routes transfers through isolated-database management, so a
 // tenant's former platform database is deleted after it moves out.
@@ -99,6 +107,10 @@ func (c *Controller) List(ctx contractshttp.Context) contractshttp.Response {
 	}
 	return corehttp.SuccessResponse(ctx, props.APITenants{Tenants: result})
 }
+
+// Create creates a tenant with its web address and, when named, invites
+// its owner (ADR-23 R62.3). The response carries the owner invitation; its
+// link only for a person (R62.1).
 func (c *Controller) Create(ctx contractshttp.Context) contractshttp.Response {
 	if denied := c.authorize(ctx, "tenancy.tenants.create"); denied != nil {
 		return denied
@@ -107,25 +119,61 @@ func (c *Controller) Create(ctx contractshttp.Context) contractshttp.Response {
 	if requests.Decode(ctx, &input) != nil {
 		return corehttp.ValidationResponse(ctx)
 	}
-	actor, _ := middleware.SignedInOperator(ctx)
-	if input.OwnerID == 0 {
-		input.OwnerID = actor
-	}
-	// Naming another operator as owner grants them access: that is a
-	// membership change and needs its own ability (SEC-012).
-	if input.OwnerID != actor && !middleware.Allowed(ctx, "tenancy.members.create") {
+	// Owner fields need tenancy.owners.manage; without it nothing is created.
+	if strings.TrimSpace(input.OwnerName+input.OwnerEmail) != "" && !middleware.Allowed(ctx, "tenancy.owners.manage") {
 		return corehttp.ForbiddenResponse(ctx)
 	}
-	tenant, err := c.manage.Create(ctx, input.Name, input.Slug, input.OwnerID)
-	if errors.Is(err, usecases.ErrPermissionsNotInstalled) && tenant != nil {
+	actor, _ := middleware.SignedInOperator(ctx)
+	if input.OperatorID == 0 {
+		input.OperatorID = actor
+	}
+	// Naming another operator grants them access: that is a membership
+	// change and needs its own ability (SEC-012).
+	if input.OperatorID != actor && !middleware.Allowed(ctx, "tenancy.members.create") {
+		return corehttp.ForbiddenResponse(ctx)
+	}
+	if strings.TrimSpace(input.Host) == "" {
+		return corehttp.ValidationResponse(ctx, corehttp.ResponseOptions{Errors: map[string]string{"host": corehttp.Text(ctx, "tenancy.enter_an_exact_tenant_domain_that", nil)}})
+	}
+	if c.admin == nil {
+		return failure(ctx, errors.New("tenant administration is unavailable"))
+	}
+	tenant, outcome, err := c.admin.Create(ctx, usecases.TenantInput{Name: input.Name, Slug: input.Slug, Host: input.Host, OperatorID: input.OperatorID, OwnerName: input.OwnerName, OwnerEmail: input.OwnerEmail})
+	if tenant == nil {
+		return apiCreateFailure(ctx, err)
+	}
+	created := props.APICreatedTenant{Tenant: tenant}
+	if outcome.Status != usecases.OwnerNone {
+		invitation := ownerInvitationJSON(ctx, outcome, strings.TrimSpace(input.OwnerEmail))
+		created.OwnerInvitation = &invitation
+		if outcome.Status == usecases.OwnerNotSent {
+			corehttp.Log(ctx).Warningf("Tenant %d owner was not invited: %s", tenant.ID, outcome.Reason)
+		}
+	}
+	if errors.Is(err, usecases.ErrPermissionsNotInstalled) {
 		// The tenant exists: report it with the warning rather than a failure.
 		corehttp.Log(ctx).Warningf("Tenant %d permissions were not installed: %v", tenant.ID, err)
-		return corehttp.CreatedResponse(ctx, contractshttp.Json{"tenant": tenant, "warning": err.Error()})
-	}
-	if err != nil {
+		created.Warning = err.Error()
+	} else if err != nil {
 		return failure(ctx, err)
 	}
-	return corehttp.CreatedResponse(ctx, props.APICreatedTenant{Tenant: tenant})
+	return corehttp.CreatedResponse(ctx, created)
+}
+
+// apiCreateFailure answers a creation that saved nothing: a taken host is
+// 409 and an invalid field 422 naming it.
+func apiCreateFailure(ctx contractshttp.Context, err error) contractshttp.Response {
+	if errs.Is(err, "tenancy.host.taken") {
+		return corehttp.FailedResponse(ctx, 409, corehttp.Text(ctx, "tenancy.host_taken", nil), corehttp.ResponseOptions{Errors: map[string]string{"host": corehttp.Text(ctx, "tenancy.host_taken", nil)}})
+	}
+	if typed := errs.From(err); typed != nil && errors.Is(err, domain.ErrInvalid) && len(typed.Fields) > 0 {
+		fields := map[string]string{}
+		for _, field := range typed.Fields {
+			fields[field.Path] = corehttp.Text(ctx, "core.error_invalid", nil)
+		}
+		return corehttp.ValidationResponse(ctx, corehttp.ResponseOptions{Errors: fields})
+	}
+	return failure(ctx, err)
 }
 func (c *Controller) Show(ctx contractshttp.Context) contractshttp.Response {
 	if denied := c.authorize(ctx, "tenancy.tenants.view"); denied != nil {

@@ -6,6 +6,7 @@ import {
   fireEvent,
   within,
   waitFor,
+  cleanup,
 } from '@testing-library/react'
 import axe from 'axe-core'
 import { ConfirmProvider } from '@core/components'
@@ -105,6 +106,7 @@ const drawer: NonNullable<TenantsPage['drawer']> = {
   form: {
     name: '',
     slug: '',
+    host: '',
     tier_code: '',
     license_status: 'active',
     license_starts_at: '',
@@ -121,6 +123,7 @@ const drawer: NonNullable<TenantsPage['drawer']> = {
   ],
   tier_options: [{ value: '', label: 'No tier', selected: true }],
   license_options: [{ value: 'active', label: 'Active', selected: true }],
+  owner_fields: true,
 }
 function show(extra: Partial<TenantsPage> = {}) {
   return render(
@@ -273,6 +276,9 @@ describe('Tenants directory', () => {
     fireEvent.change(screen.getByLabelText('Organisation name'), {
       target: { value: 'North' },
     })
+    fireEvent.change(screen.getByLabelText(/^Web address/), {
+      target: { value: 'north.example.test' },
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Create Organisation' }))
     expect(submitted).toHaveBeenCalledWith(
       'post',
@@ -280,11 +286,24 @@ describe('Tenants directory', () => {
       expect.objectContaining({
         name: 'North',
         slug: 'north',
+        host: 'north.example.test',
         storage: 'isolated',
         server: 'eu',
         license_status: 'active',
       }),
     )
+  })
+  // ADR-23 R62.3: the web address is required; the owner to invite is
+  // offered only to operators who may invite owners.
+  it('asks for the web address and offers the owner only with the permission', () => {
+    show({ drawer })
+    expect(screen.getByLabelText(/^Web address/)).toBeRequired()
+    expect(screen.getByRole('region', { name: /owner/i })).toBeInTheDocument()
+    cleanup()
+    show({ drawer: { ...drawer, owner_fields: false } })
+    expect(screen.getByLabelText(/^Web address/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /owner/i })).not.toBeInTheDocument()
+    expect(document.querySelector('input[name="owner_email"]')).toBeNull()
   })
   it('does not offer isolated storage when unavailable or change edit identifiers', () => {
     show({
@@ -305,6 +324,7 @@ describe('Tenants directory', () => {
       target: { value: 'New' },
     })
     expect(screen.getByLabelText('Organisation identifier')).toHaveValue('north')
+    expect(screen.queryByLabelText(/^Web address/)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute(
       'href',
       '/admin/tenants?q=old',

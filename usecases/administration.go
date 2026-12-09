@@ -5,16 +5,20 @@ import (
 	"errors"
 	"fmt"
 
+	"net/mail"
+
+	"strings"
+	"time"
+
 	"github.com/google/uuid"
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
 	coredomain "github.com/gorazana/core/domain"
 	"github.com/gorazana/core/kernel/errs"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/support/media"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
-	"strings"
-	"time"
 )
 
 // Aliases keep HTTP consumers independent of the persistence port's location.
@@ -32,19 +36,23 @@ type Administration struct {
 	profiles contracts.ProfileRepository
 	logos    contracts.LogoFiles
 	owners   *OwnerInvitation
+	// landlord are the installation hosts a tenant may not take.
+	landlord map[string]bool
+	// hostAdded is told about the host Create saved (PERF-F15d).
+	hostAdded func(host string)
 }
 
-// SetOwners makes Create invite the owner named in its input.
+// SetOwners makes Create invite the owner named in its input and serves
+// the people tab's owner actions.
 func (a *Administration) SetOwners(owners *OwnerInvitation) { a.owners = owners }
 
-// InviteOwner invites the owner of an existing tenant through the same
-// owner invitation Create uses (ADR-23 R43). Without one, the provider
-// cannot invite (errs.Unsupported).
-func (a *Administration) InviteOwner(ctx context.Context, id uint, name, email string) (kernelscope.ActorID, error) {
+// Owners is the people tab's owner use case (ADR-23 R62.4). Without one,
+// every action answers errs.Unsupported (tenancy.accounts.unbound).
+func (a *Administration) Owners() *OwnerInvitation {
 	if a.owners == nil {
-		return 0, errs.New(errs.Unsupported, "tenancy.owner.invitations_unsupported", "tenancy.owner_invitation_unavailable")
+		return NewOwnerInvitation(nil, nil, a.locks, nil)
 	}
-	return a.owners.Invite(ctx, id, name, email)
+	return a.owners
 }
 
 // SetProfiles enables tenant profiles and logos.
@@ -251,47 +259,219 @@ func (a *Administration) normalize(ctx context.Context, in TenantInput) (TenantI
 	}
 	return in, nil
 }
-func (a *Administration) Create(ctx context.Context, in TenantInput) (*domain.Tenant, error) {
+
+// Owner invitation statuses of Create (ADR-23 R62.3).
+const (
+	OwnerNone    = "none"     // no owner was named
+	OwnerMailed  = "mailed"   // invited; the provider emailed the link
+	OwnerLink    = "link"     // invited; no email was sent, the link is shown once
+	OwnerNotSent = "not_sent" // the tenant stays without an invitation; Reason says why
+)
+
+// OwnerOutcome reports the owner invitation of Create. Link is set for
+// OwnerMailed and OwnerLink; it is shown once to the creator and never
+// stored, logged or audited.
+type OwnerOutcome struct {
+	Status string
+	Link   *security.Link
+	// Reason is the error code for OwnerNotSent (tenancy.accounts.unbound,
+	// or the provider's Unsupported, Conflict, Invalid or Unavailable code).
+	Reason string
+	// Unsupported is set for OwnerNotSent when no identity provider that
+	// can invite answered (accounts unbound or errs.Unsupported).
+	Unsupported bool
+}
+
+// SetLandlordHosts names the installation (landlord) hosts that a tenant
+// may not take as its web address.
+func (a *Administration) SetLandlordHosts(hosts map[string]bool) { a.landlord = hosts }
+
+// SetHostAdded registers the callback Create calls with the host it saved
+// (Resolve.ForgetHost, PERF-F15d).
+func (a *Administration) SetHostAdded(fn func(host string)) { a.hostAdded = fn }
+
+// invalidField is domain.ErrInvalid for one input field.
+func invalidField(path string) error {
+	return errs.Wrap(domain.ErrInvalid, errs.Invalid, "tenancy.tenant.invalid").With(errs.Field{Path: path, Code: "tenancy.tenant.invalid_" + path})
+}
+
+// hostTaken is domain.ErrHostTaken as errs.Conflict tenancy.host.taken.
+func hostTaken() error {
+	return errs.Wrap(domain.ErrHostTaken, errs.Conflict, "tenancy.host.taken").With(errs.Field{Path: "host", Code: "tenancy.host.taken"})
+}
+
+// creation validates what only creation reads (ADR-23 R62.3): the web
+// address and the owner to invite. Nothing is written.
+func (a *Administration) creation(ctx context.Context, in TenantInput) (TenantInput, error) {
+	in.Host = strings.TrimSpace(in.Host)
+	in.OwnerEmail = strings.TrimSpace(in.OwnerEmail)
+	in.OwnerName = coredomain.CleanName(in.OwnerName)
+	if in.Purpose != "" {
+		// The platform site is served on the landlord hosts and has no
+		// tenant accounts.
+		if in.Host != "" {
+			return in, invalidField("host")
+		}
+		if in.OwnerEmail != "" || in.OwnerName != "" {
+			return in, invalidField("owner_email")
+		}
+		return in, nil
+	}
+	host, err := domain.NormalizeHost(in.Host)
+	if err != nil || a.landlord[host] {
+		return in, invalidField("host")
+	}
+	in.Host = host
+	if in.OwnerEmail != "" {
+		address, err := mail.ParseAddress(in.OwnerEmail)
+		if err != nil || address.Address != in.OwnerEmail || len(in.OwnerEmail) > 254 {
+			return in, invalidField("owner_email")
+		}
+		if in.OwnerName == "" || len([]rune(in.OwnerName)) > 200 {
+			return in, invalidField("owner_name")
+		}
+	} else if in.OwnerName != "" {
+		return in, invalidField("owner_email")
+	}
+	if existing, err := a.manage.tenants.FindByHost(ctx, host); err == nil && existing != nil {
+		return in, hostTaken()
+	} else if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return in, err
+	}
+	return in, nil
+}
+
+// Create is the only tenant-creation use case (ADR-23 R62.3). It validates
+// everything first, then, under the tier-catalogue lock, saves the tenant
+// and its primary domain in one transaction. Under the new tenant's
+// exclusive lock, taken before the catalogue lock is released, it syncs the
+// tenant's permission catalogue and invites the owner named in the input.
+// The tenant stays once saved: the owner invitation's answer is reported in
+// OwnerOutcome, and a catalogue that could not be synced is
+// ErrPermissionsNotInstalled with the tenant.
+func (a *Administration) Create(ctx context.Context, in TenantInput) (*domain.Tenant, OwnerOutcome, error) {
+	outcome := OwnerOutcome{Status: OwnerNone}
 	if a.manage.SingleDeployment && ctx.Value(singleProvisionKey{}) != true {
-		return nil, domain.ErrForbidden
+		return nil, outcome, domain.ErrForbidden
 	}
-	ctx, release, lockErr := a.locks.Acquire(ctx, "tenancy:tier-catalogue", true)
-	if lockErr != nil {
-		return nil, lockErr
+	tenant, in, outcome, err := a.create(ctx, in)
+	if tenant == nil {
+		// Nothing was saved: the refusal is audited as the attempt it was.
+		return nil, outcome, a.done(ctx, "tenant.created", "tenant", uint(0), in.Name, err, after(createdFields(in, in.Slug)), nil)
 	}
-	defer release()
-	in, err := a.normalize(ctx, in)
-	if err != nil {
-		return nil, err
+	if auditErr := a.done(ctx, "tenant.created", "tenant", tenant.ID, in.Name, nil, after(createdFields(in, tenant.Slug)), nil); auditErr != nil && err == nil {
+		err = auditErr
 	}
-	if err = creator(ctx, in.OwnerID); err != nil {
-		return nil, err
+	if in.OwnerEmail != "" {
+		var link security.Link
+		var inviteErr error
+		if outcome.Link != nil {
+			link = *outcome.Link
+		} else {
+			inviteErr = errors.New(outcome.Reason)
+		}
+		a.owners.audit(ctx, "owner.invited", tenant.ID, link, security.LinkInvitation, inviteErr)
 	}
-	connection := a.manage.storage.SharedConnection()
-	if err = a.manage.storage.Prepare(ctx, connection); err != nil {
-		return nil, err
-	}
-	tenant, err := a.repo.CreateTenant(ctx, in, connection)
-	id, slug := uint(0), in.Slug
-	if tenant != nil {
-		id, slug = tenant.ID, tenant.Slug
-	}
+	return tenant, outcome, err
+}
+
+func createdFields(in TenantInput, slug string) map[string]any {
 	fields := map[string]any{"name": in.Name, "slug": slug, "tier": in.TierCode, "license_status": in.LicenseStatus}
+	if in.Host != "" {
+		fields["host"] = in.Host
+	}
 	if in.Purpose != "" {
 		fields["purpose"] = in.Purpose
 	}
-	if err = a.done(ctx, "tenant.created", "tenant", id, in.Name, err, after(fields), nil); err != nil {
-		return tenant, err
+	return fields
+}
+
+// create holds the locks of Create; Create writes the audit once they are
+// released (ADR-23 R62.3 step 4).
+func (a *Administration) create(ctx context.Context, in TenantInput) (*domain.Tenant, TenantInput, OwnerOutcome, error) {
+	outcome := OwnerOutcome{Status: OwnerNone}
+	ctx, release, err := a.locks.Acquire(ctx, "tenancy:tier-catalogue", true)
+	if err != nil {
+		return nil, in, outcome, err
 	}
-	installed := a.manage.installPermissions(ctx, tenant)
-	return tenant, errors.Join(installed, a.inviteOwner(ctx, tenant, in))
+	defer release()
+	if in, err = a.normalize(ctx, in); err != nil {
+		return nil, in, outcome, err
+	}
+	if in, err = a.creation(ctx, in); err != nil {
+		return nil, in, outcome, err
+	}
+	if err = creator(ctx, in.OperatorID); err != nil {
+		return nil, in, outcome, err
+	}
+	connection := a.manage.storage.SharedConnection()
+	if err = a.manage.storage.Prepare(ctx, connection); err != nil {
+		return nil, in, outcome, err
+	}
+	tenant, err := a.repo.CreateTenant(ctx, in, connection)
+	if in.Host != "" && a.hostAdded != nil {
+		// Also after a failure: dropping a cached miss is harmless.
+		a.hostAdded(in.Host)
+	}
+	if errors.Is(err, domain.ErrHostTaken) {
+		return nil, in, outcome, hostTaken()
+	}
+	if err != nil || tenant == nil {
+		return nil, in, outcome, err
+	}
+	// The new tenant's exclusive lock is taken before the catalogue lock is
+	// released, so no request enters it before its catalogue and owner are
+	// in place (EnterHost takes the shared lock).
+	locked, unlock, err := a.locks.Acquire(ctx, lockKey(tenant.ID), true)
+	if err != nil {
+		if in.OwnerEmail != "" {
+			outcome = notSent(err)
+		}
+		return tenant, in, outcome, fmt.Errorf("%w: %v", ErrPermissionsNotInstalled, err)
+	}
+	defer unlock()
+	installed := a.manage.permissions.locked(locked, tenant)
+	if installed != nil {
+		installed = fmt.Errorf("%w: %v", ErrPermissionsNotInstalled, installed)
+	}
+	if in.OwnerEmail != "" {
+		outcome = a.inviteOwner(locked, tenant, in)
+	}
+	return tenant, in, outcome, installed
+}
+
+// inviteOwner invites the owner named at creation under the new tenant's
+// exclusive lock (ADR-23 R62.3 step 3b). The tenant stays whatever the
+// answer.
+func (a *Administration) inviteOwner(ctx context.Context, tenant *domain.Tenant, in TenantInput) OwnerOutcome {
+	if a.owners == nil {
+		return notSent(errAccountsUnbound())
+	}
+	link, err := a.owners.inviteLocked(ctx, tenant, in.OwnerName, in.OwnerEmail)
+	if err != nil {
+		return notSent(err)
+	}
+	status := OwnerLink
+	if link.Mailed {
+		status = OwnerMailed
+	}
+	return OwnerOutcome{Status: status, Link: &link}
+}
+
+// notSent reports an invitation that was not sent with the error's code.
+func notSent(err error) OwnerOutcome {
+	reason := errs.CodeOf(err)
+	if reason == "" {
+		reason = "tenancy.owner.not_invited"
+	}
+	return OwnerOutcome{Status: OwnerNotSent, Reason: reason, Unsupported: errs.KindOf(err) == errs.Unsupported}
 }
 
 // creator decides who may create a tenant (ADR-23 R59.8.2). System work may
-// create one with OwnerID 0 (no operator membership); a User actor must name
-// an operator (itself, actor.Account(), or another one checked by the
+// create one with OperatorID 0 (no operator membership); a User actor must
+// name an operator (itself, actor.Account(), or another one checked by the
 // repository); every other actor is refused, as authz already refuses it.
-func creator(ctx context.Context, ownerID uint) error {
+func creator(ctx context.Context, operatorID uint) error {
 	actor := kernelscope.From(ctx).Actor
 	if actor.Kind == kernelscope.System {
 		return nil
@@ -299,25 +479,10 @@ func creator(ctx context.Context, ownerID uint) error {
 	if _, ok := actor.Account(); !ok || actor.Kind != kernelscope.User {
 		return domain.ErrForbidden
 	}
-	if ownerID == 0 {
+	if operatorID == 0 {
 		return domain.ErrInvalid
 	}
 	return nil
-}
-
-// inviteOwner invites the owner named at creation in the new tenant's scope
-// (ADR-23 R43). The tenant stays whatever the answer: a provider that cannot
-// invite (errs.Unsupported) or an email already in the tenant (errs.Conflict,
-// the account unchanged) is reported with ErrOwnerNotInvited.
-func (a *Administration) inviteOwner(ctx context.Context, tenant *domain.Tenant, in TenantInput) error {
-	if tenant == nil || strings.TrimSpace(in.OwnerEmail) == "" {
-		return nil
-	}
-	_, err := a.owners.Invite(ctx, tenant.ID, in.OwnerName, in.OwnerEmail)
-	if err != nil && !errors.Is(err, ErrPermissionsNotInstalled) {
-		return fmt.Errorf("%w: %w", ErrOwnerNotInvited, err)
-	}
-	return err
 }
 func (a *Administration) mutate(ctx context.Context, id uint, fn func() error) error {
 	return a.manage.writable(ctx, id, fn)

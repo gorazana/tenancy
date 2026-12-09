@@ -38,22 +38,30 @@ type TenantPage struct {
 	OwnerReady    bool             `json:"owner_ready"`
 	// OwnerInvitationReady shows the owner invitation form (people tab):
 	// an identity provider that may invite is bound (ADR-23 R43).
-	OwnerInvitationReady bool            `json:"owner_invitation_ready,omitempty"`
-	Checks               []SetupCheck    `json:"checks"`
-	ChecksDone           int             `json:"checks_done"`
-	ChecksTotal          int             `json:"checks_total"`
-	DatabaseAlerts       *Alert          `json:"database_alerts,omitempty"`
-	Database             *TenantDatabase `json:"database,omitempty"`
+	OwnerInvitationReady bool `json:"owner_invitation_ready,omitempty"`
+	// Owners lists the pending owner invitations and reset links on the
+	// people tab, never their links (ADR-23 R62.4).
+	Owners *TenantOwners `json:"owners,omitempty"`
+	// LinkReveal is a one-time link just issued by this operator, shown on
+	// the next page only (ADR-23 R62.1).
+	LinkReveal     *LinkReveal     `json:"link_reveal,omitempty"`
+	Checks         []SetupCheck    `json:"checks"`
+	ChecksDone     int             `json:"checks_done"`
+	ChecksTotal    int             `json:"checks_total"`
+	DatabaseAlerts *Alert          `json:"database_alerts,omitempty"`
+	Database       *TenantDatabase `json:"database,omitempty"`
 }
 
 type TenantAbilities struct {
-	Update         bool `json:"update"`
-	Archive        bool `json:"archive"`
-	AddDomain      bool `json:"add_domain"`
-	RemoveDomain   bool `json:"remove_domain"`
-	ProvisionOwner bool `json:"provision_owner"`
-	Migrate        bool `json:"migrate"`
-	Transfer       bool `json:"transfer"`
+	Update       bool `json:"update"`
+	Archive      bool `json:"archive"`
+	AddDomain    bool `json:"add_domain"`
+	RemoveDomain bool `json:"remove_domain"`
+	// ManageOwners offers the people tab's owner invitation and link
+	// actions (tenancy.owners.manage, ADR-23 R62.4).
+	ManageOwners bool `json:"manage_owners"`
+	Migrate      bool `json:"migrate"`
+	Transfer     bool `json:"transfer"`
 }
 type RecordTab struct {
 	Key     string `json:"key"`
@@ -103,4 +111,31 @@ type TenantDatabase struct {
 	CanIsolate          bool           `json:"can_isolate"`
 	SchemaKnown         bool           `json:"schema_known"`
 	SchemaPending       int            `json:"schema_pending"`
+}
+
+// TenantOwners are a tenant's pending owner links, without their secrets.
+type TenantOwners struct {
+	Invitations []PendingOwnerLink `json:"invitations"`
+	Resets      []PendingOwnerLink `json:"resets"`
+}
+
+// PendingOwnerLink is one pending owner link: who it is for and when it
+// expires. The link itself is never listed.
+type PendingOwnerLink struct {
+	Account   uint64 `json:"account"`
+	Name      string `json:"name"`
+	Email     string `json:"email"`
+	IssuedAt  string `json:"issued_at"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+// LinkReveal shows a one-time invitation or reset link once to the operator
+// who issued it (ADR-23 R62.1).
+type LinkReveal struct {
+	Name      string `json:"name"`
+	Email     string `json:"email"`
+	Purpose   string `json:"purpose"`
+	URL       string `json:"url"`
+	ExpiresAt string `json:"expires_at"`
+	Mailed    bool   `json:"mailed"`
 }

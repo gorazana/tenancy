@@ -1,9 +1,9 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConfirmProvider } from '@core/components'
 import { fallback, syncI18n } from '@core/lib/messages'
 import type { TenantPage } from '../types/generated'
-import { OwnerSection } from './TenantOwner'
+import { LinkReveal, OwnerSection } from './TenantOwner'
 
 vi.mock('@inertiajs/react', () => ({
   router: { post: vi.fn() },
@@ -13,6 +13,9 @@ vi.mock('@inertiajs/react', () => ({
 beforeEach(() => syncI18n({ ...fallback, messages: {
   'tenancy.send_owner_invitation': 'Send invitation',
   'tenancy.owner_invitation_unavailable': 'Owner invitations are unavailable.',
+  'tenancy.copy_link': 'Copy link',
+  'tenancy.link_copied': 'Link copied.',
+  'tenancy.link_reveal_invitation': 'Invitation link for {email}',
 } }))
 afterEach(() => syncI18n(undefined))
 
@@ -35,5 +38,33 @@ describe('OwnerSection invitation', () => {
   it('does not offer onboarding while the tenant cannot be entered', () => {
     show(page({ owner_invitation_ready: true, owner_ready: false }))
     expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+describe('LinkReveal', () => {
+  it('shows the link once with the person it is for and copies it', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const url = 'https://org.example.test/invitation/one-time-secret'
+    render(<LinkReveal reveal={{ name: 'Ada', email: 'ada@example.test', purpose: 'invitation', url, expires_at: '2026-12-15T09:00:00Z', mailed: false }} />)
+    const region = screen.getByRole('region', { name: 'Invitation link for ada@example.test' })
+    expect(region).toHaveFocus()
+    expect(screen.getByText(url)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy link' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Link copied.'))
+    expect(writeText).toHaveBeenCalledWith(url)
+  })
+})
+
+describe('OwnerSection pending links', () => {
+  it('lists pending invitations by name, email and expiry, never their link', () => {
+    const { container } = show(page({
+      owner_invitation_ready: true,
+      owners: { invitations: [{ account: 42, name: 'Ada', email: 'ada@example.test', issued_at: '2026-12-08T09:00:00Z', expires_at: '2026-12-15T09:00:00Z' }], resets: [] },
+    }))
+    expect(screen.getByText('Ada')).toBeInTheDocument()
+    expect(container.querySelector('form[action="/admin/tenants/7/owner/invitation/renew"] input[name="account"]')).toHaveValue('42')
+    expect(container.querySelector('form[action="/admin/tenants/7/owner/invitation/withdraw"]')).not.toBeNull()
+    expect(container.innerHTML).not.toMatch(/https?:\/\//)
   })
 })

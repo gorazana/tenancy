@@ -74,13 +74,14 @@ func TestMoveStartedFromThePageDispatchesRegisteredJob(t *testing.T) {
 	if operator == 0 {
 		t.Fatal("missing fixture operator")
 	}
-	manage, err := facades.Resolve[*usecases.Manage](providers.ManageBinding)
+	admin, err := facades.Resolve[*usecases.Administration](providers.AdministrationBinding)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The operator creates the tenant as itself (ADR-23 R59.8.2).
+	// The operator creates the tenant as itself (ADR-23 R59.8.2) through
+	// the one creation use case (R62.3).
 	asOperator := scope.WithActor(scope.WithTenant(t.Context(), 0), scope.Actor{ID: scope.ActorID(operator), Kind: scope.User})
-	created, err := manage.Create(asOperator, "Northwind", "northwind", operator)
+	created, _, err := admin.Create(asOperator, usecases.TenantInput{Name: "Northwind", Slug: "northwind", Host: "northwind.example.test", OperatorID: operator})
 	if err != nil {
 		t.Fatal(err)
 	}

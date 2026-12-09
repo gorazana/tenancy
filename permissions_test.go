@@ -13,7 +13,7 @@ func TestPermissionCatalogueKeepsInstallationGrants(t *testing.T) {
 		"tenancy.tenants.delete", "tenancy.domains.delete", "tenancy.tiers.view",
 		"tenancy.tiers.create", "tenancy.tiers.update", "tenancy.tiers.delete",
 		"tenancy.tenants.view", "tenancy.tenants.create", "tenancy.tenants.update",
-		"tenancy.domains.create", "tenancy.members.create", "tenancy.databases.migrate",
+		"tenancy.domains.create", "tenancy.members.create", "tenancy.owners.manage", "tenancy.databases.migrate",
 		"tenancy.databases.transfer",
 	}
 	var names []string

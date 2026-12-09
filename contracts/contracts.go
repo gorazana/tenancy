@@ -7,8 +7,15 @@ import (
 )
 
 type TenantInput struct {
-	Name, Slug                     string
-	OwnerID                        uint
+	Name, Slug string
+	// Host is the new tenant's first, primary web address. Creation always
+	// requires it for an ordinary tenant and refuses it for the platform
+	// site; storage saves it with the tenant in one transaction (ADR-23
+	// R62.3). Updates never read it.
+	Host string
+	// OperatorID is the installation account given membership of the new
+	// tenant (SEC-012); 0 only for System work (ADR-23 R59.8.2).
+	OperatorID                     uint
 	TierCode, LicenseStatus        string
 	LicenseStartsAt, LicenseEndsAt *time.Time
 	// LicenseDuration recalculates the end from the start when supplied.
@@ -16,9 +23,9 @@ type TenantInput struct {
 	// Purpose is set only at creation (domain.PurposePlatformSite for the
 	// reserved platform-site tenant); updates never change it.
 	Purpose string
-	// OwnerName and OwnerEmail, when OwnerEmail is set at creation, invite
-	// the tenant's owner through security.accounts (ADR-23 R43). Storage
-	// ignores them; updates never read them.
+	// OwnerName and OwnerEmail name the tenant owner to invite at creation
+	// through security.accounts (ADR-23 R43, R62.3): both or neither.
+	// Storage ignores them; updates never read them.
 	OwnerName, OwnerEmail string
 }
 type TenantQuery struct {

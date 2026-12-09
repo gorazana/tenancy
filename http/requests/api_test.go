@@ -29,7 +29,7 @@ func TestTenantMutationHandlersPreserveRequestDecoding(t *testing.T) {
 		target         func() any
 		valid, invalid string
 	}{
-		{"Create", func() any { return &Create{} }, `{"name":"Tenant","slug":"tenant","owner_id":7}`, `{"owner_id":-1}`},
+		{"Create", func() any { return &Create{} }, `{"name":"Tenant","slug":"tenant","host":"tenant.example.test","owner_name":"Ada","owner_email":"ada@example.test","operator_id":7}`, `{"operator_id":-1}`},
 		{"Domain", func() any { return &Domain{} }, `{"host":"tenant.example.test"}`, `{"host":7}`},
 		{"Member", func() any { return &Member{} }, `{"user_id":7}`, `{"user_id":-1}`},
 		{"Status", func() any { return &Status{} }, `{"status":"active"}`, `{"status":7}`},
@@ -69,5 +69,14 @@ func TestTenantMutationHandlersPreserveRequestDecoding(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// ADR-23 R62.3: owner_id was renamed operator_id, so that "owner" means only
+// the tenant owner to invite; the old field is refused, never reinterpreted.
+func TestCreateRefusesTheFormerOwnerIDField(t *testing.T) {
+	request := httptest.NewRequest("POST", "/api/admin/tenants", strings.NewReader(`{"name":"Tenant","slug":"tenant","host":"tenant.example.test","owner_id":7}`))
+	if err := Decode(apiContext{request: apiRequest{origin: request}}, &Create{}); err == nil {
+		t.Fatal("owner_id was accepted")
 	}
 }

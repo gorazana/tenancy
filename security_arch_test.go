@@ -122,3 +122,45 @@ func TestArchReadSourcesNeverCallWithActor(t *testing.T) {
 		}
 	}
 }
+
+// ADR-23 R62.5, R62.6: no non-test file passes a link or its URL to a
+// logger, corehttp.Audit, errs.With, old input or a flash other than
+// FlashSecret: a grep rule over those call sites.
+func TestArchLinksReachOnlyTheirOneTimeReveal(t *testing.T) {
+	sink := regexp.MustCompile(`\.(Warningf|Infof|Errorf|Debugf|Printf|Warning|Info|Error|Line)\(|corehttp\.Audit\(|\.With\(|FlashNotice\(|FlashStatus\(|FlashForm\(|\bOld:|old\[`)
+	secret := regexp.MustCompile(`\.URL\b|\blink\b|\bLink\b`)
+	literal := regexp.MustCompile(`"(\\.|[^"\\])*"`)
+	for path, source := range sourceFiles(t) {
+		for number, line := range strings.Split(source, "\n") {
+			at := sink.FindStringIndex(line)
+			if at == nil || !secret.MatchString(literal.ReplaceAllString(line[at[0]:], `""`)) {
+				continue
+			}
+			// tenant:create prints the link once, on its own line, when it
+			// was not emailed (ADR-23 R62.3); that is its reveal.
+			if path == "console/create.go" && strings.TrimSpace(line) == "ctx.Line(outcome.Link.URL)" {
+				continue
+			}
+			t.Errorf("%s:%d passes a link to a log, audit, error or flash: %s", path, number+1, strings.TrimSpace(line))
+		}
+	}
+}
+
+// ADR-23 R62.6: the deleted names stay deleted.
+func TestArchRemovedOwnerFlowsStayRemoved(t *testing.T) {
+	gone := regexp.MustCompile(`func \(a \*Manage\) Create\(|\binviteSingleOwner\b|\bErrOwnerNotInvited\b|tenancy\.owner\.password_reset|tenancy\.owner\.invitation_requested|\bProvisionOwner\b|\bOwnerID\b`)
+	for path, source := range sourceFiles(t) {
+		if match := gone.FindString(source); match != "" {
+			t.Errorf("%s still has %s", path, match)
+		}
+	}
+	for _, catalogue := range []string{"resources/lang/en.json", "resources/lang/fr.json"} {
+		raw, err := os.ReadFile(catalogue)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "event_owner_password_reset") {
+			t.Errorf("%s keeps event_owner_password_reset", catalogue)
+		}
+	}
+}
