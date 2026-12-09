@@ -395,22 +395,17 @@ func TestLandlordBrowserAdministration(t *testing.T) {
 	// A tenant may have several owners (ADR-23 R64.3 §3): a second owner is
 	// invited while the first is pending, listed, and withdrawn alone.
 	post(invitation, url.Values{"owner_name": {"Co-owner"}, "owner_email": {"co-owner@example.test"}})
-	if coOwner, found := byEmail("co-owner@example.test"); !found && synthetic {
-		// fakeauth before the R64.3 core pin holds one owner per tenant
-		// (fakeauth.owner_exists); remove this branch with that pin.
-		t.Log("fakeauth at this core pin holds one owner per tenant; several owners are checked with Defender")
-	} else {
-		coLink := reveal("invitation")
-		if !found || !coOwner.Owner || coOwner.Active {
-			t.Fatalf("the second owner invitation = %+v %v", coOwner, found)
-		}
-		if listed := pending(); len(listed) != 2 || strings.Contains(fmt.Sprint(listed), coLink) {
-			t.Fatalf("pending owner invitations with two owners = %v", listed)
-		}
-		post(invitation+"/withdraw", url.Values{"account": {fmt.Sprint(coOwner.ID)}})
-		if _, found := byEmail("co-owner@example.test"); found || len(pending()) != 1 {
-			t.Fatalf("the withdrawn second owner stayed: found %v, pending %v", found, pending())
-		}
+	coOwner, found := byEmail("co-owner@example.test")
+	coLink := reveal("invitation")
+	if !found || !coOwner.Owner || coOwner.Active {
+		t.Fatalf("the second owner invitation = %+v %v", coOwner, found)
+	}
+	if listed := pending(); len(listed) != 2 || strings.Contains(fmt.Sprint(listed), coLink) {
+		t.Fatalf("pending owner invitations with two owners = %v", listed)
+	}
+	post(invitation+"/withdraw", url.Values{"account": {fmt.Sprint(coOwner.ID)}})
+	if _, found := byEmail("co-owner@example.test"); found || len(pending()) != 1 {
+		t.Fatalf("the withdrawn second owner stayed: found %v, pending %v", found, pending())
 	}
 	// The same address again is the provider's Conflict; nothing changes.
 	post(invitation, url.Values{"owner_name": {"Someone else"}, "owner_email": {"OWNER@example.test"}})
