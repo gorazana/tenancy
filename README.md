@@ -77,13 +77,24 @@ This sign-in example uses the optional [Defender provider](https://github.com/go
 Another provider can implement the same Core security contracts and supply its
 own account provisioning and sign-in flow.
 
-The landlord seed creates the first landlord account from `AUTH_SEED_EMAIL`
-and `AUTH_SEED_PASSWORD`. `db:seed` fails with "AUTH_SEED_EMAIL and
-AUTH_SEED_PASSWORD must both be configured" when either is empty, so set both
-in `.env` first (for example `AUTH_SEED_EMAIL=admin@example.test`).
+Create an application with the Core v0.8 CLI and add Defender with Tenancy:
 
-Migrate and seed the landlord database, create a tenant owned by that seeded
-account, and migrate the tenant store:
+```bash
+go install github.com/gorazana/core/cmd/gorazana@v0.8.1
+gorazana new myapp
+cd myapp
+gorazana add defender@v0.5.0 tenancy@v0.5.0
+```
+
+The landlord seed creates the first landlord account from `AUTH_SEED_EMAIL`
+and `AUTH_SEED_PASSWORD`. Set both in `.env` first (for example
+`AUTH_SEED_EMAIL=admin@example.test`): without them the seeder skips the
+account, and setting only one is an error ("AUTH_SEED_EMAIL and
+AUTH_SEED_PASSWORD must both be configured").
+
+Run the first-run sequence (migrate, apply the module lifecycle, seed), create
+a tenant owned by the seeded account, then prepare the tenant stores and
+permission catalogues:
 
 ```bash
 go run . artisan migrate
@@ -94,7 +105,7 @@ go run . artisan tenant:create --name Acme --slug acme --domain acme.localhost \
   --operator-email admin@example.test \
   --owner-name Acme-owner --owner-email owner@acme.example
 go run . artisan tenant:migrate --all
-npm run dev
+gorazana dev
 ```
 
 `--domain` (required) is the tenant's web address, saved with it.
