@@ -5,32 +5,30 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"testing"
-
-	corecontracts "github.com/gorazana/core/contracts"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	tenancycontracts "github.com/gorazana/tenancy/contracts"
+	"io"
+	"testing"
 )
 
 type restoreRows struct {
-	tables []corecontracts.TenantTableDefinition
+	tables []tenancycontracts.TenantTableDefinition
 	data   map[string][]byte
 	fail   bool
 }
 
-func (s restoreRows) Tables() []corecontracts.TenantTableDefinition { return s.tables }
+func (s restoreRows) Tables() []tenancycontracts.TenantTableDefinition { return s.tables }
 func (s restoreRows) OpenTable(_ context.Context, name string) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(s.data[name])), nil
 }
-func (s restoreRows) RewriteRow(_ context.Context, table corecontracts.TenantTableDefinition, row []corecontracts.TenantSnapshotValue) error {
+func (s restoreRows) RewriteRow(_ context.Context, table tenancycontracts.TenantTableDefinition, row []tenancycontracts.TenantSnapshotValue) error {
 	if s.fail && table.Name == "notes" {
 		return errors.New("synthetic key rewrite failure")
 	}
 	return nil
 }
 func TestRestoreTransactionRewritesTenantAndNeverMutatesOtherTenant(t *testing.T) {
-	receipt := corecontracts.TenantTableDefinition{Name: "restore_receipts", Columns: []string{"tenant_id", "operation_id"}, PrimaryKey: []string{"tenant_id", "operation_id"}}
+	receipt := tenancycontracts.TenantTableDefinition{Name: "restore_receipts", Columns: []string{"tenant_id", "operation_id"}, PrimaryKey: []string{"tenant_id", "operation_id"}}
 	f := newFixture(t, receipt)
 	ctx := context.Background()
 	c := scoped(t, f.manager, "shared")
@@ -39,7 +37,7 @@ func TestRestoreTransactionRewritesTenantAndNeverMutatesOtherTenant(t *testing.T
 	}
 	sourceCtx := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(1)), "shared")
 	source := restoreRows{data: map[string][]byte{}}
-	if err := f.manager.Snapshot(sourceCtx, func(reader corecontracts.TenantSnapshotReader) error {
+	if err := f.manager.Snapshot(sourceCtx, func(reader tenancycontracts.TenantSnapshotReader) error {
 		source.tables = reader.Tables()
 		for _, table := range source.tables {
 			var out bytes.Buffer
@@ -53,7 +51,7 @@ func TestRestoreTransactionRewritesTenantAndNeverMutatesOtherTenant(t *testing.T
 		t.Fatal(err)
 	}
 	targetCtx := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(3)), "shared")
-	marker := corecontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: "synthetic-restore"}
+	marker := tenancycontracts.TenantRestoreMarker{Table: "restore_receipts", OperationID: "synthetic-restore"}
 	source.fail = true
 	if err := f.manager.ImportSnapshot(targetCtx, 1, source, marker); err == nil {
 		t.Fatal("injected failure succeeded")
@@ -80,7 +78,7 @@ func TestRestoreTransactionRewritesTenantAndNeverMutatesOtherTenant(t *testing.T
 	}
 	// Even a source that supplies another tenant's discriminator is refused.
 	marker.OperationID = "synthetic-malicious"
-	var row []corecontracts.TenantSnapshotValue
+	var row []tenancycontracts.TenantSnapshotValue
 	if err := json.Unmarshal(bytes.TrimSpace(source.data["notes"]), &row); err != nil {
 		t.Fatal(err)
 	}

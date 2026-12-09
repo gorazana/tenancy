@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	kernelscope "github.com/gorazana/core/kernel/scope"
-	"github.com/gorazana/tenancy/domain"
+	"github.com/gorazana/tenancy/contracts"
 )
 
 // PERF-004: nested locks share their owner's session only when the work runs
@@ -20,27 +20,26 @@ func (l *owningLocks) Acquire(ctx context.Context, key string, _ bool) (context.
 }
 
 func TestResolveReturnsLockOwnership(t *testing.T) {
-	active := &domain.Tenant{ID: 7, Connection: "shared", Status: domain.StatusActive}
 	locks := &owningLocks{}
-	owned, _, release, err := NewResolve(&hostRepository{answers: []*domain.Tenant{active}}, locks).EnterHost(context.Background(), "org.example.test")
+	repo, _, _ := fixture()
+	tenants := NewTenants(NewResolve(repo, locks), repo, nil, func() string { return ModeMulti }, func() uint { return 0 })
+	scoped, release, err := tenants.Enter(context.Background(), 7)
 	if err != nil {
 		t.Fatal(err)
 	}
 	release()
-	if owned.Value(ownerMark{}) != "tenant:7" {
-		t.Fatal("EnterHost did not return the lock owner's context")
-	}
-	repo, _, _ := fixture()
-	scoped, release, err := NewOperations(NewResolve(repo, locks), repo).EnterTenant(context.Background(), 7)
-	if err != nil {
-		t.Fatal(err)
-	}
 	release()
 	if scoped.Value(ownerMark{}) != "tenant:7" {
-		t.Fatal("EnterTenant scope lost the lock owner's context")
+		t.Fatal("Enter scope lost the lock owner's context")
 	}
-	if scope := kernelscope.From(scoped); !(scope.Tenant != 0) || uint(scope.Tenant) != 7 {
-		t.Fatal("EnterTenant scope missing")
+	if scope := kernelscope.From(scoped); uint(scope.Tenant) != 7 {
+		t.Fatal("Enter scope missing")
+	}
+	if store, ok := contracts.Store(scoped); !ok || store != "shared" {
+		t.Fatalf("Enter selected store %q, %v", store, ok)
+	}
+	if tenant, ok := Entered(scoped); !ok || tenant.ID != 7 {
+		t.Fatal("Enter did not carry the tenant it read under the lock")
 	}
 }
 

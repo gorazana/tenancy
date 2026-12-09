@@ -9,6 +9,7 @@ import (
 	"time"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/errs"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
@@ -130,7 +131,7 @@ func TestSwitcherUsesOnlyTheConfiguredPublicSchemeAndPort(t *testing.T) {
 	}
 	for _, appURL := range []string{"", "//platform.example.test", "ftp://platform.example.test", "https://operator:secret@platform.example.test", "http://platform.example.test:99999"} {
 		directory := NewTenants(nil, nil, domain.PublicOriginConfig{AppURL: appURL})
-		if got, err := directory.ForUser(context.Background(), 42); !errors.Is(err, corecontracts.ErrTenantUnavailable) || len(got) != 0 {
+		if got, err := directory.ForUser(context.Background(), 42); errs.KindOf(err) != errs.Unavailable || len(got) != 0 {
 			t.Fatal("invalid deployment origin exposed tenant destinations")
 		}
 	}

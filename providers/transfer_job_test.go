@@ -7,13 +7,7 @@ import (
 	"testing"
 	"time"
 
-	frameworkaccess "github.com/goravel/framework/auth/access"
-	"github.com/goravel/framework/contracts/binding"
 	contractsfoundation "github.com/goravel/framework/contracts/foundation"
-	contractslog "github.com/goravel/framework/contracts/log"
-	"github.com/gorazana/core/authz"
-	"github.com/gorazana/core/contracts/security"
-
 	"github.com/gorazana/core/jobs"
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/kernel/scope"
@@ -98,33 +92,18 @@ func TestTransferReturnsPermissionFailureUnchanged(t *testing.T) {
 	}
 }
 
-func TestTransferRestoredActorDoesNotAuthenticateAtGate(t *testing.T) {
+// The runner restores the job's actor in scope; security.permissions answers
+// for it directly, without an HTTP request or the Gate.
+func TestTransferRestoredActorIsCheckedThroughSecurityPermissions(t *testing.T) {
 	app, r := transferJobApp(t)
 	grants := &transferGrants{allow: true}
 	allowTransfer(t, app, grants)
-	gate := frameworkaccess.NewGate(t.Context())
-	app.Instance(binding.Gate, gate)
-	if err := authz.RegisterPermissions(app, gate, "tenancy", []security.Permission{
-		{Name: "tenancy.databases.transfer", Available: security.InstallationOnly},
-	}, func(ctx context.Context) (uint, error) { return 0, errors.New("request has no credential") }, grants, &transferGateLog{}); err != nil {
-		t.Fatal(err)
-	}
-	ctx := transferActor(t)
-	if app.MakeGate().WithContext(ctx).Allows("tenancy.databases.transfer", nil) || grants.calls != 0 {
-		t.Fatal("bare actor authenticated through Gate")
-	}
 	journal, store, _, databases := transferStorageFixture(t)
 	app.Instance(DatabasesBinding, databases)
-	if err := registeredTransfer(t, r)(ctx, usecases.TransferPayload{Tenant: 7, Connection: "isolated", From: "shared"}); err != nil {
+	if err := registeredTransfer(t, r)(transferActor(t), usecases.TransferPayload{Tenant: 7, Connection: "isolated", From: "shared"}); err != nil {
 		t.Fatal(err)
 	}
 	if grants.calls != 1 || store.copies != 1 || transferState(t, journal).Connection != "isolated" {
 		t.Fatal("restored actor failed direct permission check")
 	}
 }
-
-type transferGateLog struct{ contractslog.Log }
-
-func (l *transferGateLog) WithContext(context.Context) contractslog.Log { return l }
-func (*transferGateLog) Warningf(string, ...any)                        {}
-func (*transferGateLog) Errorf(string, ...any)                          {}

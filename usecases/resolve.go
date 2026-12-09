@@ -16,7 +16,7 @@ type Resolve struct {
 	misses *HostMisses
 }
 
-// SetHostMisses makes EnterHost remember unknown hosts (PERF-F15d).
+// SetHostMisses makes Host remember unknown hosts (PERF-F15d).
 func (a *Resolve) SetHostMisses(misses *HostMisses) { a.misses = misses }
 
 // ForgetHost drops a remembered unknown host, e.g. once a domain was added,
@@ -66,60 +66,50 @@ func (a *Resolve) Enter(ctx context.Context, tenantID, userID uint) (*domain.Ten
 	return tenant, release, nil
 }
 
-// EnterHost resolves a tenant host before authentication and returns it with
-// its operation lock held, and a context carrying the lock's ownership for the
-// request's work (PERF-004). The routing lookup only chooses the lock; the
-// lookup under the lock rechecks ownership (a domain moved meanwhile is not
-// found) and supplies the tenant whose status and licence are enforced.
-// An unknown or moved host is domain.ErrNotFound; a lookup that fails for
-// another reason (a database outage) keeps its cause (MAINT-010).
+// Host finds the tenant that owns host, for the first lookup of
+// Tenants.EnterHost. It takes no lock: EnterHost reads the owner again with
+// Owner under the tenant's lock.
+// An unknown host is domain.ErrNotFound; a lookup that fails for another
+// reason (a database outage) keeps its cause (MAINT-010).
 //
 // An unknown host is remembered for a few seconds (PERF-F15d), so repeated
-// requests for it answer without a query; only the routing lookup reads or
-// fills that cache, never the recheck under the lock.
-func (a *Resolve) EnterHost(ctx context.Context, host string) (context.Context, *domain.Tenant, func(), error) {
+// requests for it answer without a query.
+func (a *Resolve) Host(ctx context.Context, host string) (*domain.Tenant, error) {
 	key, keyErr := domain.NormalizeHost(host)
 	cacheable := keyErr == nil && a.misses != nil
 	if cacheable && a.misses.Hit(key) {
-		return nil, nil, nil, domain.ErrNotFound
+		return nil, domain.ErrNotFound
 	}
 	gen := a.misses.Gen()
-	routed, err := a.tenants.FindByHost(ctx, host)
+	tenant, err := a.tenants.FindByHost(ctx, host)
 	if err != nil {
 		if cacheable && errors.Is(err, domain.ErrNotFound) {
 			a.misses.Add(key, gen)
 		}
-		return nil, nil, nil, err
+		return nil, err
 	}
-	// A tenant already marked as moving answers 503 at once instead of
-	// waiting for the transfer's exclusive lock (PERF-F11). The lookup under
-	// the lock below still decides every other case.
-	if err := routed.CheckAccessAt(time.Now()); errors.Is(err, domain.ErrBusy) {
-		return nil, nil, nil, err
-	}
-	ctx, release, err := a.locks.Acquire(ctx, lockKey(routed.ID), false)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	current, err := a.tenants.FindByHost(ctx, host)
-	if err == nil && current.ID != routed.ID {
-		err = domain.ErrNotFound
-	}
-	if err != nil {
-		release()
-		return nil, nil, nil, err
-	}
-	if err := current.CheckAccessAt(time.Now()); err != nil {
-		release()
-		return nil, nil, nil, err
-	}
-	return ctx, current, release, nil
+	return tenant, nil
+}
+
+// Owner finds the tenant that owns host without the miss cache: the read
+// Tenants.EnterHost makes under the tenant's lock (ADR-23 R61.1).
+func (a *Resolve) Owner(ctx context.Context, host string) (*domain.Tenant, error) {
+	return a.tenants.FindByHost(ctx, host)
 }
 
 // EnterTenant resolves storage before authentication without granting any account access.
 // The tenant guard independently authenticates the account inside this scope.
 // The returned context carries the lock's ownership (PERF-004).
+//
+// A tenant already marked as moving answers domain.ErrBusy at once instead
+// of waiting for the transfer's exclusive lock (PERF-F11); the lookup under
+// the lock decides every other case.
 func (a *Resolve) EnterTenant(ctx context.Context, tenantID uint) (context.Context, *domain.Tenant, func(), error) {
+	if routed, err := a.tenants.Get(ctx, tenantID); err != nil {
+		return nil, nil, nil, err
+	} else if err := routed.CheckAccessAt(time.Now()); errors.Is(err, domain.ErrBusy) {
+		return nil, nil, nil, err
+	}
 	ctx, release, err := a.locks.Acquire(ctx, lockKey(tenantID), false)
 	if err != nil {
 		return nil, nil, nil, err

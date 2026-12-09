@@ -3,7 +3,7 @@ package usecases
 import (
 	"context"
 	"errors"
-	corecontracts "github.com/gorazana/core/contracts"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 	"testing"
 )
@@ -22,7 +22,7 @@ func TestRestoreExistingRequiresSuspensionAndExplicitConfirmation(t *testing.T) 
 		repo := &tenantRepository{tenant: domain.Tenant{ID: 7, Connection: "shared", Status: test.status}}
 		locks := &restoreLocks{}
 		service := Restores{Tenants: repo, Locks: locks}
-		err := service.WithTarget(context.Background(), corecontracts.TenantRestoreRequest{OperationID: "synthetic-restore", ActorID: 1, TenantID: 7, ConfirmReplace: test.confirm}, func(context.Context, corecontracts.TenantRestoreSession) error {
+		err := service.WithTarget(context.Background(), tenancycontracts.TenantRestoreRequest{OperationID: "synthetic-restore", ActorID: 1, TenantID: 7, ConfirmReplace: test.confirm}, func(context.Context, tenancycontracts.TenantRestoreSession) error {
 			t.Fatal("unsafe restore callback ran")
 			return nil
 		})
@@ -35,7 +35,7 @@ func TestRestoreExistingRequiresSuspensionAndExplicitConfirmation(t *testing.T) 
 func TestSingleDeploymentRefusesNewOrOtherRestoreTargets(t *testing.T) {
 	service := Restores{SingleDeployment: true, DefaultOrganisation: 7}
 	for _, id := range []uint{0, 8} {
-		err := service.WithTarget(context.Background(), corecontracts.TenantRestoreRequest{OperationID: "single-test", ActorID: 1, TenantID: id, ConfirmReplace: true}, func(context.Context, corecontracts.TenantRestoreSession) error {
+		err := service.WithTarget(context.Background(), tenancycontracts.TenantRestoreRequest{OperationID: "single-test", ActorID: 1, TenantID: id, ConfirmReplace: true}, func(context.Context, tenancycontracts.TenantRestoreSession) error {
 			t.Fatal("unexpected restore")
 			return nil
 		})

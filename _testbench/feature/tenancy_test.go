@@ -18,10 +18,12 @@ import (
 	"github.com/goravel/framework/contracts/route"
 	sqlitefacades "github.com/goravel/sqlite/facades"
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/security"
+	coretenancy "github.com/gorazana/core/contracts/tenancy"
+	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
 	kernelscope "github.com/gorazana/core/kernel/scope"
-	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	landlordmigrations "github.com/gorazana/tenancy/database/migrations/landlord"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/usecases"
@@ -112,11 +114,14 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
 	app := fixture.Boot(t)
+	// Owner invitations are accepted through Defender's accept route with
+	// the link from captured mail (ADR-23 R59.4 case 2).
+	fixture.CaptureMail(app)
 	if !featuretest.ModuleInstalled(app, "access") {
 		t.Skip("this integration exercises Defender's login cookies, password persistence and member schema; provider-independent Tenancy features run separately")
 	}
-	if _, err := facades.Resolve[corecontracts.TenantDatabaseProvider](corecontracts.TenantDatabaseProviderBinding); err != nil {
-		t.Fatalf("shared tenant database contract is not registered: %v", err)
+	if _, err := facades.Resolve[coretenancy.Stores](coretenancy.StoresBinding); err != nil {
+		t.Fatalf("tenancy.stores is not registered: %v", err)
 	}
 	if err := app.MakeArtisan().Call("migrate"); err != nil {
 		t.Fatal(err)
@@ -196,8 +201,11 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 	}
 	admin.requestBytes("POST", "/api/admin/tenants", "localhost", []byte(`{"name":"`+strings.Repeat("x", 65537)+`","slug":"large"}`), 413)
 	admin.request("GET", "/api/workspace", "localhost", nil, 409)
-	a := decodeTenant(t, admin.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "Tenant A", "slug": "tenant-a"}, 201))
-	b := decodeTenant(t, admin.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "Tenant B", "slug": "tenant-b"}, 201))
+	// The web address is required (ADR-23 R62.3).
+	admin.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "No host", "slug": "no-host"}, 422)
+	a := decodeTenant(t, admin.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "Tenant A", "slug": "tenant-a", "host": "tenant-a.example.test"}, 201))
+	b := decodeTenant(t, admin.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "Tenant B", "slug": "tenant-b", "host": "tenant-b.example.test"}, 201))
+	admin.request("POST", "/api/admin/tenants", "localhost", map[string]any{"name": "Taken", "slug": "taken", "host": "tenant-a.example.test"}, 409)
 	if err := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant %d", a.ID)); err != nil {
 		t.Fatal(err)
 	}
@@ -221,11 +229,7 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 	if err = upgradePool.QueryRow("SELECT COUNT(*) FROM tenant_landlord_access").Scan(&afterAccess); err != nil || afterAccess != beforeAccess {
 		t.Fatalf("upgrade lost access rows: %d %v", afterAccess, err)
 	}
-	resolver, err := facades.Resolve[*usecases.Resolve]("tenancy.resolve")
-	if err != nil {
-		t.Fatal(err)
-	}
-	accounts, err := facades.Resolve[corecontracts.TenantAccounts](corecontracts.TenantAccountsBinding)
+	accounts, err := facades.Resolve[security.Accounts](security.AccountsBinding)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,19 +242,26 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	provision := func(tenant domain.Tenant, email string) {
+	// Each tenant's owner is invited through security.Accounts in the
+	// tenant's entered scope and accepts on the tenant's host choosing the
+	// password (ADR-23 R43, R59.4); the host was saved with the tenant.
+	sessions := map[uint]*apiClient{}
+	provision := func(tenant domain.Tenant, host, email string) {
 		t.Helper()
-		_, resolved, release, err := resolver.EnterTenant(context.Background(), tenant.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		signedIn := fixture.Owner(t, app, kernelscope.TenantID(tenant.ID), host, email, password)
+		// The accepting browser is the owner's first session: Defender
+		// limits sign-in attempts, so it is kept rather than signing in again.
+		sessions[tenant.ID] = &apiClient{t: t, router: app.MakeRoute(), cookies: signedIn.Cookies, token: signedIn.Token}
+		ctx, release := fixture.Enter(t, kernelscope.TenantID(tenant.ID))
 		defer release()
-		ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(resolved.ID)), resolved.Connection)
-		ownerID, _, err := accounts.ProvisionOwner(ctx, corecontracts.TenantOwnerInput{Name: tenant.Name + " owner", Email: email, Password: password})
-		if err != nil {
-			t.Fatal(err)
+		owner, found, err := accounts.ByEmail(ctx, email)
+		if err != nil || !found || !owner.Active {
+			t.Fatalf("tenant %d owner %s: %+v %v %v", tenant.ID, email, owner, found, err)
 		}
+		ownerID := uint(owner.ID)
 		ownerIDs[tenant.ID] = ownerID
+		// Per-user state is the user's own (ADR-23 R59.9).
+		ctx = kernelscope.WithActor(ctx, kernelscope.Actor{ID: owner.ID, Kind: kernelscope.User})
 		key := "users"
 		if tenant.ID == b.ID {
 			key = "roles"
@@ -262,8 +273,8 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 			t.Fatal(err)
 		}
 	}
-	provision(a, "owner-a@example.test")
-	provision(b, "owner-b@example.test")
+	provision(a, "tenant-a.example.test", "owner-a@example.test")
+	provision(b, "tenant-b.example.test", "owner-b@example.test")
 	landlordPool, err := facades.Orm().DB()
 	if err != nil {
 		t.Fatal(err)
@@ -274,13 +285,10 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 	}
 	assertTenantData := func(id uint, email string) {
 		t.Helper()
-		_, resolved, release, err := resolver.EnterTenant(context.Background(), id)
-		if err != nil {
-			t.Fatal(err)
-		}
+		ctx, release := fixture.Enter(t, kernelscope.TenantID(id))
 		defer release()
-		ctx := tenancycontracts.WithStore(kernelscope.WithTenant(context.Background(), kernelscope.TenantID(resolved.ID)), resolved.Connection)
-		store, err := facades.TenantDB(ctx)
+		ctx = kernelscope.WithActor(ctx, kernelscope.Actor{ID: kernelscope.ActorID(ownerIDs[id]), Kind: kernelscope.User})
+		store, err := coredatabase.Scoped(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -313,12 +321,6 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 	assertTenantData(a.ID, "owner-a@example.test")
 	assertTenantData(b.ID, "owner-b@example.test")
 
-	for _, assignment := range []struct {
-		tenant domain.Tenant
-		host   string
-	}{{a, "tenant-a.example.test"}, {b, "tenant-b.example.test"}} {
-		admin.request("POST", fmt.Sprintf("/api/admin/tenants/%d/domains", assignment.tenant.ID), "localhost", map[string]any{"host": assignment.host}, 204)
-	}
 	// A landlord login and a landlord selection never authenticate a tenant.
 	admin.request("POST", "/api/admin/tenants/selection", "localhost", map[string]any{"tenant_id": a.ID}, 200)
 	admin.request("GET", "/api/workspace", "localhost", nil, 409)
@@ -333,8 +335,9 @@ func TestDefenderTenantIsolationTransfersDomainsAndExistingAuthentication(t *tes
 		client.request("GET", "/api/me", host, nil, 200)
 		return client
 	}
-	tenantA := login("tenant-a.example.test", "owner-a@example.test")
-	tenantB := login("tenant-b.example.test", "owner-b@example.test")
+	tenantA, tenantB := sessions[a.ID], sessions[b.ID]
+	tenantA.request("GET", "/api/me", "tenant-a.example.test", nil, 200)
+	tenantB.request("GET", "/api/me", "tenant-b.example.test", nil, 200)
 	tenantA.request("GET", "/api/me", "localhost", nil, 401)
 	tenantA.request("GET", "/api/me", "tenant-b.example.test", nil, 401)
 	tenantA.request("GET", "/api/admin/tenants", "tenant-a.example.test", nil, 401)

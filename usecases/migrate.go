@@ -29,11 +29,11 @@ func (a *Migrate) Execute(ctx context.Context, id uint) error {
 	if tenant.Status == domain.StatusMoving || tenant.PendingConnection != "" {
 		return domain.ErrBusy
 	}
-	return a.done(ctx, "database.migrated", "tenant", id, tenant.Name, a.storage.Migrate(ctx, tenant.Connection), nil, nil)
+	return a.done(ctx, "database.migrated", "tenant", id, tenant.Name, a.storage.Prepare(ctx, tenant.Connection), nil, nil)
 }
 func (a *Migrate) All(ctx context.Context) error {
 	// Include shared storage even before the first tenant has been created.
-	if err := a.storage.Migrate(ctx, a.storage.SharedConnection()); err != nil {
+	if err := a.storage.Prepare(ctx, a.storage.SharedConnection()); err != nil {
 		return err
 	}
 	tenants, err := a.tenants.List(ctx)

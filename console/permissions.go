@@ -11,22 +11,21 @@ import (
 	"github.com/gorazana/tenancy/usecases"
 )
 
-// Permissions installs every registered tenant permission catalogue
-// from security.Declarations in existing tenants: for upgrades and
-// newly added modules. It is idempotent. Without --grant-owner nothing is
-// granted: new permissions appear in the tenant and its owner grants them
-// explicitly; with it, they are added to the owner role (never removed).
+// Permissions syncs every installed module's declared permissions into
+// existing tenants' catalogues (core authz.SyncCatalogues in each tenant's
+// scope): for upgrades and newly added modules. It is idempotent and grants
+// nothing: a tenant's owner holds every synced permission (ADR-23 R43);
+// other accounts hold only what they are granted.
 type Permissions struct{}
 
 func (*Permissions) Signature() string { return "tenant:permissions" }
 func (*Permissions) Description() string {
-	return "Install every registered tenant permission catalogue in one or all tenants"
+	return "Sync every installed module's permissions into one or all tenants"
 }
 func (*Permissions) Extend() command.Extend {
 	return command.Extend{Category: "tenant", Flags: []command.Flag{
-		&command.IntFlag{Name: "tenant", Usage: "Install for one tenant by ID"},
-		&command.BoolFlag{Name: "all", Usage: "Install for every tenant"},
-		&command.BoolFlag{Name: "grant-owner", Usage: "Also grant them to each tenant's owner role"},
+		&command.IntFlag{Name: "tenant", Usage: "Sync one tenant by ID"},
+		&command.BoolFlag{Name: "all", Usage: "Sync every tenant"},
 	}}
 }
 
@@ -35,36 +34,30 @@ func (*Permissions) Handle(ctx console.Context) error {
 	if (id > 0) == all || id < 0 {
 		return errors.New("choose exactly one of --tenant ID or --all")
 	}
-	grant := ctx.OptionBool("grant-owner")
 	if all {
-		return installAll(ctx, grant)
+		return installAll(ctx)
 	}
 	permissions, err := facades.Resolve[*usecases.Permissions]("tenancy.permissions")
 	if err != nil {
 		return err
 	}
-	added, err := permissions.Execute(context.Background(), uint(id), grant)
-	if err != nil {
+	if err := permissions.Execute(context.Background(), uint(id)); err != nil {
 		return fmt.Errorf("tenant %d: %w", id, err)
 	}
-	ctx.Success(fmt.Sprintf("Tenant %d: %d new permissions installed.", id, added))
+	ctx.Success(fmt.Sprintf("Tenant %d: permissions synced.", id))
 	return nil
 }
 
-// installAll is shared with tenant:migrate --all, which never grants.
-func installAll(ctx console.Context, grant bool) error {
+// installAll is shared with tenant:migrate --all.
+func installAll(ctx console.Context) error {
 	permissions, err := facades.Resolve[*usecases.Permissions]("tenancy.permissions")
 	if err != nil {
 		return err
 	}
-	results, err := permissions.All(context.Background(), grant)
-	added := 0
-	for _, result := range results {
-		added += result.Added
-	}
+	synced, err := permissions.All(context.Background())
 	if err != nil {
 		return err
 	}
-	ctx.Success(fmt.Sprintf("Tenant permissions installed: %d new across %d tenants.", added, len(results)))
+	ctx.Success(fmt.Sprintf("Tenant permissions synced across %d tenants.", len(synced)))
 	return nil
 }

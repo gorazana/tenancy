@@ -3,6 +3,11 @@ package providers
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"slices"
+	"strings"
+	"time"
+
 	"github.com/goravel/framework/contracts/binding"
 	contractsconfig "github.com/goravel/framework/contracts/config"
 	contractsfilesystem "github.com/goravel/framework/contracts/filesystem"
@@ -11,6 +16,7 @@ import (
 	coreauthz "github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/contracts/security"
+	coretenancy "github.com/gorazana/core/contracts/tenancy"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
 	corefilesystem "github.com/gorazana/core/filesystem"
@@ -27,9 +33,6 @@ import (
 	"github.com/gorazana/tenancy/http/middleware"
 	"github.com/gorazana/tenancy/usecases"
 	"github.com/gorazana/tenancy/workspace"
-	"io/fs"
-	"strings"
-	"time"
 )
 
 // resolverTimeout bounds one landlord lookup of a tenant database by
@@ -50,8 +53,8 @@ func (*TenancyProvider) SensitiveContextKeys() []any { return middleware.LogCont
 
 func (*TenancyProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
-		Bindings:     []string{AdministrationBinding, LandlordControllerBinding, SelfProfileControllerBinding, corecontracts.TenantDatabaseProviderBinding, ManagerBinding, contracts.RepositoryBinding, contracts.StorageBinding, contracts.LocksBinding, ManageBinding, TransferBinding, ResolveBinding, DatabasesBinding, PermissionsBinding, ControllerBinding, corecontracts.WorkspaceTenantsBinding, corecontracts.TenantDirectoryBinding, corecontracts.TenantIdentitiesBinding},
-		Dependencies: []string{binding.Config, binding.Orm, binding.Schema, binding.Auth, binding.Session, binding.Gate, binding.Log, binding.View, binding.Route, corecontracts.WorkspaceRegistryBinding, corecontracts.LandlordAccountsBinding, corecontracts.TenantAccountsBinding, corecontracts.CurrentIdentityBinding, corecontracts.PermissionCheckerBinding},
+		Bindings:     []string{AdministrationBinding, LandlordControllerBinding, SelfProfileControllerBinding, ManagerBinding, contracts.RepositoryBinding, contracts.StorageBinding, contracts.LocksBinding, ManageBinding, TransferBinding, ResolveBinding, DatabasesBinding, PermissionsBinding, ControllerBinding, corecontracts.WorkspaceTenantsBinding, contracts.TenantDirectoryBinding},
+		Dependencies: []string{binding.Config, binding.Orm, binding.Schema, binding.Auth, binding.Session, binding.Gate, binding.Log, binding.View, binding.Route, corecontracts.WorkspaceRegistryBinding},
 	}
 }
 func (*TenancyProvider) Configure(cfg contractsconfig.Config) error {
@@ -66,7 +69,6 @@ func (*TenancyProvider) Configure(cfg contractsconfig.Config) error {
 func (p *TenancyProvider) Register(app foundation.Application) {
 	registrar := module.For(app, "tenancy")
 	security.Declarations.Add(registrar, p.Permissions...)
-	pipeline.Middleware.Add(registrar, pipeline.Stage{When: pipeline.BeforeSession, Handler: middleware.DomainsFor(func() (string, uint) { return tenancyconfig.OrganisationMode(), tenancyconfig.DefaultOrganisation() })})
 	pipeline.BodyLimits.Add(registrar, pipeline.BodyLimit{Route: "POST /admin/tenants/*/logo", Bytes: 3 << 20}, pipeline.BodyLimit{Route: "POST /settings/logo", Bytes: 3 << 20})
 
 	registerHelp(app)
@@ -91,6 +93,16 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 		// The manager runs it once per build, for every caller waiting on
 		// that build, so it is bounded by its own deadline rather than any
 		// one caller's context (PERF-F15d).
+		// Core runs scoped migrations (ADR-23 R48); Prepare calls it for a
+		// store before tenancy uses it.
+		manager.SetScopedMigrator(func(ctx context.Context, store coretenancy.Store, reapply ...string) error {
+			return coredatabase.MigrateScoped(ctx, app, store, reapply...)
+		})
+		// Only core writes core_scoped_migrations: a module purge forgets
+		// its signatures through ForgetScoped (ADR-23 R61.3).
+		manager.SetScopedForgetter(func(ctx context.Context, store coretenancy.Store, signatures ...string) error {
+			return coredatabase.ForgetScoped(ctx, app, store, signatures...)
+		})
 		manager.SetResolver(func(ctx context.Context, name string) (bool, error) {
 			databases, err := makeService[*usecases.Databases](app, DatabasesBinding)
 			if err != nil {
@@ -141,7 +153,6 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 		databases.SetServers(servers, tiers)
 		return databases, nil
 	})
-	app.Singleton(corecontracts.TenantDatabaseProviderBinding, func(app foundation.Application) (any, error) { return app.Make(ManagerBinding) })
 	app.Singleton(AdministrationBinding, func(app foundation.Application) (any, error) {
 		repo, _, locks, err := dependencies(app)
 		if err != nil {
@@ -153,6 +164,17 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 		}
 		admin := usecases.NewAdministration(repo.(contracts.AdministrationRepository), manage, locks)
 		admin.Recorder = auditRecorder()
+		owners, err := ownerInvitation(app)
+		if err != nil {
+			return nil, err
+		}
+		admin.SetOwners(owners)
+		admin.SetLandlordHosts(middleware.LandlordHosts(app.MakeConfig().Get("tenancy.landlord_domains").([]string)))
+		resolve, err := makeService[*usecases.Resolve](app, ResolveBinding)
+		if err != nil {
+			return nil, err
+		}
+		admin.SetHostAdded(resolve.ForgetHost)
 		if profiles, ok := repo.(contracts.ProfileRepository); ok {
 			admin.SetProfiles(profiles, storage.LogoFiles{Disk: func() contractsfilesystem.Driver {
 				return corefilesystem.Disk(facades.Config().GetString("tenancy.logo_disk", "local"))
@@ -171,11 +193,7 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 		if err != nil {
 			return nil, err
 		}
-		accounts, err := makeService[corecontracts.LandlordAccountDirectory](app, corecontracts.LandlordAccountsBinding)
-		if err != nil {
-			return nil, err
-		}
-		return repositories.NewTenants(coredatabase.SafeOrm(app.MakeOrm()), manager.SharedConnection(), accounts)
+		return repositories.NewTenantsResolving(coredatabase.SafeOrm(app.MakeOrm()), manager.SharedConnection(), func() security.Accounts { return boundAccounts(app) })
 	})
 	app.Singleton(ManageBinding, func(app foundation.Application) (any, error) {
 		repo, storage, locks, err := dependencies(app)
@@ -197,18 +215,15 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 		manage.SetHostAdded(resolve.ForgetHost)
 		return manage, nil
 	})
-	// Every registered tenant permission catalogue is installed through the
-	// optional core installer port; without one nothing is installed.
+	// A tenant's permission catalogue is synced by core's
+	// authz.SyncCatalogues in that tenant's scope (ADR-23 R42); it is a no-op
+	// without a bound security.catalogue.
 	app.Singleton(PermissionsBinding, func(app foundation.Application) (any, error) {
 		repo, _, locks, err := dependencies(app)
 		if err != nil {
 			return nil, err
 		}
-		installer, err := makeService[corecontracts.TenantPermissionInstaller](app, corecontracts.TenantPermissionsBinding)
-		if err != nil {
-			installer = nil
-		}
-		return usecases.NewPermissions(repo, locks, installer), nil
+		return usecases.NewPermissions(repo, locks, func(ctx context.Context) error { return coreauthz.SyncCatalogues(ctx, app) }), nil
 	})
 	app.Singleton(TransferBinding, func(app foundation.Application) (any, error) {
 		repo, storage, locks, err := dependencies(app)
@@ -246,31 +261,15 @@ func (p *TenancyProvider) Register(app foundation.Application) {
 		return tenants, nil
 	})
 	// Landlord features (Support) name tenants and reach their domains.
-	app.Singleton(corecontracts.TenantDirectoryBinding, func(app foundation.Application) (any, error) {
+	app.Singleton(contracts.TenantDirectoryBinding, func(app foundation.Application) (any, error) {
 		admin, err := makeService[*usecases.Administration](app, AdministrationBinding)
 		if err != nil {
 			return nil, err
 		}
 		return workspace.NewDirectory(admin), nil
 	})
-	// Public and sign-in pages on a tenant host name its tenant (W4-AUTH).
-	app.Singleton(corecontracts.TenantIdentitiesBinding, func(app foundation.Application) (any, error) {
-		admin, err := makeService[*usecases.Administration](app, AdministrationBinding)
-		if err != nil {
-			return nil, err
-		}
-		return workspace.NewIdentities(admin), nil
-	})
 }
 func (p *TenancyProvider) Boot(app foundation.Application) {
-	checker, err := makeService[corecontracts.PermissionChecker](app, corecontracts.PermissionCheckerBinding)
-	if err != nil {
-		panic(err)
-	}
-	// Every Tenancy permission is a landlord grant.
-	if err := coreauthz.RegisterPermissions(app, app.MakeGate(), "tenancy", p.Permissions, corehttp.LandlordUserID, checker, app.MakeLog()); err != nil {
-		panic(err)
-	}
 	registry, err := makeService[corecontracts.WorkspaceRegistry](app, corecontracts.WorkspaceRegistryBinding)
 	if err != nil {
 		panic(err)
@@ -290,9 +289,40 @@ func (p *TenancyProvider) Boot(app foundation.Application) {
 		}
 		registry.AddInsights("tenancy.tenants.view", workspace.NewTenantInsights(admin, corehttp.Text))
 	}
-	if err := bootSelfProfile(app, checker, registry); err != nil {
+	if err := bootSelfProfile(registry); err != nil {
 		panic(err)
 	}
+}
+
+// ownerInvitation invites tenant owners through security.accounts (ADR-23
+// R43). An unbound security.accounts invites nobody (errs.Unsupported).
+func ownerInvitation(app foundation.Application) (*usecases.OwnerInvitation, error) {
+	repo, manager, locks, err := dependencies(app)
+	if err != nil {
+		return nil, err
+	}
+	permissions, err := makeService[*usecases.Permissions](app, PermissionsBinding)
+	if err != nil {
+		return nil, err
+	}
+	owners := usecases.NewOwnerInvitationResolving(repo, manager, locks, func() security.Accounts { return boundAccounts(app) })
+	owners.SetPermissions(permissions)
+	owners.Recorder = auditRecorder()
+	return owners, nil
+}
+
+// boundAccounts resolves security.accounts at call time, only when it is
+// bound (ADR-23 R59.8.1); nil otherwise, also when the binding cannot be
+// made.
+func boundAccounts(app foundation.Application) security.Accounts {
+	if !slices.Contains(app.Bindings(), any(security.AccountsBinding)) {
+		return nil
+	}
+	accounts, err := makeService[security.Accounts](app, security.AccountsBinding)
+	if err != nil {
+		return nil
+	}
+	return accounts
 }
 
 func dependencies(app foundation.Application) (contracts.Repository, *storage.Manager, *storage.Locks, error) {
@@ -326,6 +356,11 @@ func newController(app foundation.Application) (any, error) {
 	}
 	landlord := middleware.LandlordHosts(app.MakeConfig().Get("tenancy.landlord_domains").([]string))
 	controller := controllers.NewController(manage, resolve, transfer, recordedMigrate(usecases.NewMigrate(repo, manager, locks)), landlord)
+	admin, err := makeService[*usecases.Administration](app, AdministrationBinding)
+	if err != nil {
+		return nil, err
+	}
+	controller.SetAdministration(admin)
 	databases, err := makeService[*usecases.Databases](app, DatabasesBinding)
 	if err != nil {
 		return nil, err
@@ -354,17 +389,6 @@ func newLandlordController(app foundation.Application) (any, error) {
 	names := coredatabase.ConnectionNames(app.MakeConfig())
 	landlord := middleware.LandlordHosts(app.MakeConfig().Get("tenancy.landlord_domains").([]string))
 	controller := controllers.NewLandlordController(admin, manage, transfer, recordedMigrate(usecases.NewMigrate(repo, manager, locks)), names, manager.SharedConnection(), landlord)
-	accounts, err := makeService[corecontracts.TenantAccounts](app, corecontracts.TenantAccountsBinding)
-	if err != nil {
-		return nil, err
-	}
-	provision := usecases.NewProvisionOwner(repo, manager, locks, accounts)
-	permissions, err := makeService[*usecases.Permissions](app, PermissionsBinding)
-	if err != nil {
-		return nil, err
-	}
-	provision.SetPermissions(permissions)
-	controller.SetOwnerProvisioner(provision)
 	databases, err := makeService[*usecases.Databases](app, DatabasesBinding)
 	if err != nil {
 		return nil, err

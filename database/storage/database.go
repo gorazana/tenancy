@@ -2,22 +2,27 @@ package storage
 
 import (
 	"context"
-	"errors"
 
-	corecontracts "github.com/gorazana/core/contracts"
-	kernelscope "github.com/gorazana/core/kernel/scope"
-	"github.com/gorazana/tenancy/contracts"
+	coretenancy "github.com/gorazana/core/contracts/tenancy"
+	coredatabase "github.com/gorazana/core/database"
+	"github.com/gorazana/core/kernel/errs"
 )
 
-func (m *Manager) TenantDatabase(ctx context.Context) (corecontracts.TenantDatabase, error) {
-	scope := kernelscope.From(ctx)
-	store, selected := contracts.Store(ctx)
-	if scope.Tenant == 0 || !selected {
-		return corecontracts.TenantDatabase{}, errors.New("a trusted tenant scope is required")
+// StoreOf answers where a tenant connection's rows live, for
+// tenancy.Stores.Locate (ADR-23 R45, R60.7): the connection, registered in
+// database.connections when it returns (a recorded isolated database is
+// registered on first use), and that connection's configured prefix. It
+// does not open the connection. A name that cannot be registered is
+// Unavailable: the store cannot be reached.
+func (m *Manager) StoreOf(ctx context.Context, connection string) (coretenancy.Store, error) {
+	if err := ctx.Err(); err != nil {
+		return coretenancy.Store{}, errs.Wrap(err, errs.Unavailable, "tenancy.store.unavailable")
 	}
-	c, err := m.connectionCtx(ctx, store)
-	if err != nil {
-		return corecontracts.TenantDatabase{}, err
+	if err := m.validateConnection(connection); err != nil {
+		if errs.KindOf(err) == errs.Unavailable {
+			return coretenancy.Store{}, err
+		}
+		return coretenancy.Store{}, errs.Wrap(err, errs.Unavailable, "tenancy.store.unavailable")
 	}
-	return corecontracts.TenantDatabase{DB: c.pool, Driver: c.config.Driver, Prefix: c.config.Prefix, Schema: c.config.Schema, TenantID: uint(scope.Tenant), Connection: store}, nil
+	return coretenancy.Store{Connection: connection, Prefix: coredatabase.ConnectionString(m.config, connection, "prefix")}, nil
 }

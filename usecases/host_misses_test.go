@@ -85,10 +85,10 @@ func hostFixture() (*hostRepo, *tenantLocks, *Resolve, *testClock) {
 	return repo, locks, resolve, clock
 }
 
-func TestEnterHostCachesUnknownHost(t *testing.T) {
+func TestHostCachesUnknownHost(t *testing.T) {
 	repo, _, resolve, clock := hostFixture()
 	for range 100 {
-		if _, _, _, err := resolve.EnterHost(context.Background(), "Unknown.Example.Test"); !errors.Is(err, domain.ErrNotFound) {
+		if _, err := resolve.Host(context.Background(), "Unknown.Example.Test"); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("err = %v", err)
 		}
 	}
@@ -96,11 +96,11 @@ func TestEnterHostCachesUnknownHost(t *testing.T) {
 		t.Fatalf("100 requests for an unknown host made %d lookups, want 1", got)
 	}
 	// The cache key is the normalised host.
-	if _, _, _, err := resolve.EnterHost(context.Background(), "unknown.example.test"); !errors.Is(err, domain.ErrNotFound) || repo.count() != 1 {
+	if _, err := resolve.Host(context.Background(), "unknown.example.test"); !errors.Is(err, domain.ErrNotFound) || repo.count() != 1 {
 		t.Fatalf("normalised host: err %v after %d lookups", err, repo.count())
 	}
 	clock.Advance(DefaultHostMissTTL)
-	if _, _, _, err := resolve.EnterHost(context.Background(), "unknown.example.test"); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := resolve.Host(context.Background(), "unknown.example.test"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatal(err)
 	}
 	if got := repo.count(); got != 2 {
@@ -108,13 +108,13 @@ func TestEnterHostCachesUnknownHost(t *testing.T) {
 	}
 }
 
-func TestEnterHostDoesNotCacheErrorsMovesOrHits(t *testing.T) {
+func TestHostDoesNotCacheErrorsOrHits(t *testing.T) {
 	ctx := context.Background()
 	repo, locks, resolve, _ := hostFixture()
 	// An infrastructure error answers 503 every time and asks again.
 	repo.err = errors.New("landlord down")
 	for range 3 {
-		if _, _, _, err := resolve.EnterHost(ctx, "a.example.test"); !errors.Is(err, repo.err) {
+		if _, err := resolve.Host(ctx, "a.example.test"); !errors.Is(err, repo.err) {
 			t.Fatalf("err = %v", err)
 		}
 	}
@@ -122,57 +122,19 @@ func TestEnterHostDoesNotCacheErrorsMovesOrHits(t *testing.T) {
 		t.Fatalf("errors made %d lookups, want 3 (not cached)", got)
 	}
 	repo.err = nil
-	// A found host is never cached.
+	// A found host is never cached, whatever its state: Enter decides it.
 	repo.hosts["a.example.test"] = 7
-	for range 3 {
-		_, _, release, err := resolve.EnterHost(ctx, "a.example.test")
-		if err != nil {
-			t.Fatal(err)
-		}
-		release()
-	}
-	if got := repo.count(); got != 3+3*2 {
-		t.Fatalf("found host made %d lookups, want 9", got)
-	}
-	// A busy tenant is not cached as unknown.
 	repo.tenantRepository.tenant.Status = domain.StatusMoving
-	for range 2 {
-		if _, _, _, err := resolve.EnterHost(ctx, "a.example.test"); !errors.Is(err, domain.ErrBusy) {
-			t.Fatalf("err = %v", err)
+	for range 3 {
+		if tenant, err := resolve.Host(ctx, "a.example.test"); err != nil || tenant.ID != 7 {
+			t.Fatalf("Host = %+v, %v", tenant, err)
 		}
 	}
-	if resolve.misses.Hit("a.example.test") || locks.held != 0 {
-		t.Fatal("a busy tenant was cached or kept its lock")
-	}
-}
-
-func TestRecheckUnderLockIgnoresCache(t *testing.T) {
-	ctx := context.Background()
-	repo, locks, resolve, _ := hostFixture()
-	repo.hosts["a.example.test"] = 7
-	// The domain is removed between the routing lookup and the recheck.
-	repo.during = func() {
-		repo.during = nil
-		delete(repo.hosts, "a.example.test")
-	}
-	if _, _, _, err := resolve.EnterHost(ctx, "a.example.test"); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("err = %v", err)
+	if got := repo.count(); got != 3+3 {
+		t.Fatalf("found host made %d lookups, want 6", got)
 	}
 	if resolve.misses.Hit("a.example.test") || locks.held != 0 {
-		t.Fatal("the recheck under the lock stored a miss or kept the lock")
-	}
-	// A cached miss never short-cuts the recheck: put the host back and
-	// cache a miss for another host; the recheck still reads the repository.
-	repo.hosts["a.example.test"] = 7
-	resolve.misses.Add("b.example.test", resolve.misses.Gen())
-	before := repo.count()
-	_, _, release, err := resolve.EnterHost(ctx, "a.example.test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	release()
-	if got := repo.count() - before; got != 2 {
-		t.Fatalf("%d lookups, want the routing lookup and the recheck", got)
+		t.Fatal("a found host was cached or a lock was taken")
 	}
 }
 
@@ -181,7 +143,7 @@ func TestAddDomainMakesCachedHostReachable(t *testing.T) {
 	repo, locks, resolve, _ := hostFixture()
 	manage := NewManage(repo, &tenantStorage{}, locks)
 	manage.SetHostAdded(resolve.ForgetHost)
-	if _, _, _, err := resolve.EnterHost(ctx, "new.example.test"); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := resolve.Host(ctx, "new.example.test"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("err = %v", err)
 	}
 	if !resolve.misses.Hit("new.example.test") {
@@ -190,11 +152,10 @@ func TestAddDomainMakesCachedHostReachable(t *testing.T) {
 	if err := manage.AddDomain(ctx, 7, "NEW.example.test"); err != nil {
 		t.Fatal(err)
 	}
-	_, tenant, release, err := resolve.EnterHost(ctx, "new.example.test")
+	tenant, err := resolve.Host(ctx, "new.example.test")
 	if err != nil {
 		t.Fatalf("a newly added domain is unreachable: %v", err)
 	}
-	release()
 	if tenant.ID != 7 {
 		t.Fatalf("tenant %d", tenant.ID)
 	}
@@ -206,7 +167,7 @@ func TestHostMissStartedBeforeForgetIsNotStored(t *testing.T) {
 	// The lookup reads "not found"; the domain is added before the miss is
 	// stored.
 	repo.during = func() { resolve.ForgetHost("race.example.test") }
-	if _, _, _, err := resolve.EnterHost(ctx, "race.example.test"); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := resolve.Host(ctx, "race.example.test"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("err = %v", err)
 	}
 	if resolve.misses.Hit("race.example.test") {
@@ -278,7 +239,7 @@ func TestNilHostMissesKeepsBehaviour(t *testing.T) {
 	repo := &hostRepo{tenantRepository: base, hosts: map[string]uint{}}
 	resolve := NewResolve(repo, locks)
 	for range 3 {
-		if _, _, _, err := resolve.EnterHost(ctx, "unknown.example.test"); !errors.Is(err, domain.ErrNotFound) {
+		if _, err := resolve.Host(ctx, "unknown.example.test"); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("err = %v", err)
 		}
 	}
@@ -289,7 +250,7 @@ func TestNilHostMissesKeepsBehaviour(t *testing.T) {
 	disabled := NewHostMisses(0)
 	resolve.SetHostMisses(disabled)
 	for range 2 {
-		_, _, _, _ = resolve.EnterHost(ctx, "unknown.example.test")
+		_, _ = resolve.Host(ctx, "unknown.example.test")
 	}
 	if got := repo.count(); got != 5 || disabled.Len() != 0 {
 		t.Fatalf("a zero TTL cached: %d lookups, %d entries", got, disabled.Len())

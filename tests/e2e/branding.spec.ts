@@ -1,7 +1,7 @@
 import { test, expect, visit, captureReview } from '@tests/e2e/fixtures'
 
 for (const realm of ['landlord', 'tenant'] as const) {
-  test(`${realm}: previews, reviews, applies and inherits token branding under CSP`, async ({ landlord, tenant }) => {
+  test(`${realm}: previews, reviews, applies and inherits token branding under CSP @actor`, async ({ landlord, tenant }) => {
     test.setTimeout(90_000)
     const page = realm === 'landlord' ? landlord : tenant
     const path = realm === 'landlord' ? '/admin/settings/branding' : '/settings/branding'

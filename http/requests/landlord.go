@@ -2,7 +2,6 @@ package requests
 
 import (
 	contractshttp "github.com/goravel/framework/contracts/http"
-	corecontracts "github.com/gorazana/core/contracts"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
@@ -99,13 +98,16 @@ func LandlordConfirmation(ctx contractshttp.Context, field ...string) error {
 	return nil
 }
 
+// TenantOwner is the name and email of a tenant owner to invite.
+type TenantOwner struct{ Name, Email string }
+
 // ParseTenantOwner reads the owner's name and email. It reads no password:
-// The identity provider generates a temporary one (PWD-01), and a password field a client
-// still sends is ignored, never echoed back.
-func ParseTenantOwner(ctx contractshttp.Context) (corecontracts.TenantOwnerInput, error) {
-	in := corecontracts.TenantOwnerInput{Name: strings.TrimSpace(ctx.Request().Input("owner_name")), Email: strings.ToLower(strings.TrimSpace(ctx.Request().Input("owner_email")))}
+// the identity provider sends its own invitation (ADR-23 R43), and a
+// password field a client still sends is ignored, never echoed back.
+func ParseTenantOwner(ctx contractshttp.Context) (TenantOwner, error) {
+	in := TenantOwner{Name: strings.TrimSpace(ctx.Request().Input("owner_name")), Email: strings.ToLower(strings.TrimSpace(ctx.Request().Input("owner_email")))}
 	fields := map[string]string{}
-	if in.Name == "" || len(in.Name) > 100 {
+	if in.Name == "" || len([]rune(in.Name)) > 200 {
 		fields["owner_name"] = corehttp.Text(ctx, "tenancy.enter_an_owner_name_of_up", nil)
 	}
 	address, err := mail.ParseAddress(in.Email)

@@ -36,7 +36,7 @@ func TestAdoptionReplaysOnlyOwningModulesMigrationsInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	if err = m.Migrate(ctx, "shared"); err != nil {
+	if err = m.Prepare(ctx, "shared"); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(calls, []string{"alpha_one", "alpha_two", "beta_one"}) {
@@ -59,12 +59,18 @@ func TestAdoptionReplaysOnlyOwningModulesMigrationsInOrder(t *testing.T) {
 	if err = c.pool.QueryRowContext(ctx, "SELECT sql FROM sqlite_master WHERE name='a_two'").Scan(&schemaBefore); err != nil {
 		t.Fatal(err)
 	}
-	calls = nil
-	if err = m.Migrate(ctx, "shared"); err != nil {
+	calls, migrateCalls = nil, nil
+	t.Cleanup(func() { migrateCalls = nil })
+	if err = m.Prepare(ctx, "shared"); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(calls, []string{"alpha_one", "alpha_two"}) {
 		t.Fatalf("adoption replay: %v", calls)
+	}
+	// ADR-23 R61.7.3: one runner call, with exactly the adopted module's
+	// signatures to reapply; tenancy calls no Up itself.
+	if len(migrateCalls) != 1 || !slices.Equal(migrateCalls[0].reapply, []string{"alpha_one", "alpha_two"}) {
+		t.Fatalf("runner calls %+v; want one reapplying alpha_one, alpha_two", migrateCalls)
 	}
 	for name, want := range map[string]string{"a_one": "adopt", "a_two": "keep", "b_one": "unrelated"} {
 		var value string
@@ -83,8 +89,8 @@ func TestAdoptionReplaysOnlyOwningModulesMigrationsInOrder(t *testing.T) {
 		want   int
 	}{
 		{"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='a_one_value'", &index, 1},
-		{"SELECT count(*) FROM tenant_migrations", &history, 4},
-		{"SELECT count(DISTINCT signature) FROM tenant_migrations", &unique, 4},
+		{"SELECT count(*) FROM core_scoped_migrations", &history, 4},
+		{"SELECT count(DISTINCT signature) FROM core_scoped_migrations", &unique, 4},
 		{"SELECT count(*) FROM sqlite_master WHERE name='a_one__retained'", &aside, 0},
 	} {
 		if err = c.pool.QueryRowContext(ctx, q.query).Scan(q.result); err != nil || *q.result != q.want {
@@ -92,7 +98,7 @@ func TestAdoptionReplaysOnlyOwningModulesMigrationsInOrder(t *testing.T) {
 		}
 	}
 	calls = nil
-	if err = m.Migrate(ctx, "shared"); err != nil || len(calls) != 0 {
+	if err = m.Prepare(ctx, "shared"); err != nil || len(calls) != 0 {
 		t.Fatalf("recorded migrations replayed without an adoption: %v %v", calls, err)
 	}
 }

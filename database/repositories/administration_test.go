@@ -46,7 +46,7 @@ func TestAdministrationMetadataPagingArchiveAndTier(t *testing.T) {
 		t.Fatal(err)
 	}
 	end := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	tenant, err := repo.CreateTenant(ctx, contracts.TenantInput{Name: "Tenant 100%", Slug: "tenant-one", OwnerID: 41, TierCode: "tenant", LicenseStatus: domain.LicenseTrial, LicenseEndsAt: &end}, "shared")
+	tenant, err := repo.CreateTenant(ctx, contracts.TenantInput{Name: "Tenant 100%", Slug: "tenant-one", OperatorID: 41, TierCode: "tenant", LicenseStatus: domain.LicenseTrial, LicenseEndsAt: &end}, "shared")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,5 +173,29 @@ func TestPrimaryDomainFirstSwitchAndGuardedRemoval(t *testing.T) {
 	details, err := repo.TenantDetails(ctx, tenant.ID)
 	if err != nil || len(details.Domains) != 1 || !details.Domains[0].Primary {
 		t.Fatalf("details %+v %v", details.Domains, err)
+	}
+}
+
+// ADR-23 R62.3: the tenant and its primary domain are saved in one
+// transaction; a host already bound rolls the tenant back.
+func TestCreateTenantSavesItsHostInTheSameTransaction(t *testing.T) {
+	repo := repositoryFixture(t)
+	ctx := context.Background()
+	tenant, err := repo.CreateTenant(ctx, contracts.TenantInput{Name: "Hosted", Slug: "hosted", Host: "Hosted.Example.Test", OperatorID: 41}, "shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	domains, err := repo.Domains(ctx, tenant.ID)
+	if err != nil || len(domains[tenant.ID]) != 1 || domains[tenant.ID][0].Host != "hosted.example.test" || !domains[tenant.ID][0].Primary {
+		t.Fatalf("domains = %+v, %v", domains, err)
+	}
+	if _, err := repo.CreateTenant(ctx, contracts.TenantInput{Name: "Copy", Slug: "copy", Host: "hosted.example.test", OperatorID: 41}, "shared"); !errors.Is(err, domain.ErrHostTaken) {
+		t.Fatalf("taken host = %v; want ErrHostTaken", err)
+	}
+	if rows, err := repo.pool.Count("SELECT COUNT(*) FROM tenants WHERE slug = 'copy'"); err != nil || rows != 0 {
+		t.Fatalf("a refused host kept %d tenant rows: %v", rows, err)
+	}
+	if _, err := repo.CreateTenant(ctx, contracts.TenantInput{Name: "Bad", Slug: "bad", Host: "not a host", OperatorID: 41}, "shared"); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("invalid host = %v", err)
 	}
 }

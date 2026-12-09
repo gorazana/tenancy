@@ -3,13 +3,11 @@ package workspace
 import (
 	"context"
 	"errors"
-	"reflect"
-	"testing"
-
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/usecases"
+	"reflect"
+	"testing"
 )
 
 type directoryRepository struct {
@@ -41,7 +39,7 @@ func TestDirectoryTenantsAreOneBatch(t *testing.T) {
 	if err != nil || repo.batches != 1 || repo.domainCalls != 1 {
 		t.Fatalf("%v batches %d domains %d", err, repo.batches, repo.domainCalls)
 	}
-	want := map[uint]corecontracts.TenantSummary{
+	want := map[uint]contracts.TenantSummary{
 		1: {ID: 1, Name: "North", Status: domain.StatusActive, Domains: []string{"a.north.test", "b.north.test"}},
 		2: {ID: 2, Name: "South", Status: domain.StatusActive},
 		3: {ID: 3, Name: "Old", Status: domain.StatusArchived},

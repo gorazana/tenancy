@@ -84,3 +84,14 @@ func persistDefault(file string, id uint) error {
 	}
 	return nil
 }
+
+// SingleSelection is the persisted id of a single deployment's one
+// organisation: the value read at boot, else the selection file as it is
+// now (tenant:create may provision it after this process started); 0 while
+// none is provisioned or the file cannot be read.
+func SingleSelection() uint {
+	if id := DefaultOrganisation(); id != 0 {
+		return id
+	}
+	return readDefault(defaultPath())
+}

@@ -4,38 +4,31 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+
 	contractshttp "github.com/goravel/framework/contracts/http"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/tenancy/domain"
+	"github.com/gorazana/tenancy/http/middleware"
 	"github.com/gorazana/tenancy/http/props"
 	"github.com/gorazana/tenancy/http/requests"
 	"github.com/gorazana/tenancy/usecases"
-	"strconv"
 )
 
 const landlordNamespace = "landlord_tenancy"
 
-// OwnerProvisioner creates, describes and resets a tenant's owner through
-// the identity provider (core/contracts.TenantAccounts) under the tenant's operation lock.
-type OwnerProvisioner interface {
-	Execute(context.Context, uint, corecontracts.TenantOwnerInput) (uint, string, error)
-	ResetPassword(context.Context, uint) (string, error)
-	Owner(context.Context, uint) (corecontracts.TenantOwnerSummary, bool, error)
-}
-
 type LandlordController struct {
-	ownerProvisioner OwnerProvisioner
-	admin            *usecases.Administration
-	manage           *usecases.Manage
-	transfer         *usecases.Transfer
-	migrate          *usecases.Migrate
-	connections      []string
-	databases        *usecases.Databases
-	jobs             corecontracts.JobDispatcher
-	shared           string
-	landlordHosts    map[string]bool
+	admin         *usecases.Administration
+	manage        *usecases.Manage
+	transfer      *usecases.Transfer
+	migrate       *usecases.Migrate
+	connections   []string
+	databases     *usecases.Databases
+	jobs          corecontracts.JobDispatcher
+	shared        string
+	landlordHosts map[string]bool
 }
 
 func NewLandlordController(admin *usecases.Administration, manage *usecases.Manage, transfer *usecases.Transfer, migrate *usecases.Migrate, connections []string, shared string, landlordHosts map[string]bool) *LandlordController {
@@ -46,7 +39,7 @@ func (c *LandlordController) actor(ctx contractshttp.Context, ability string) (u
 	if err != nil || (len(c.landlordHosts) > 0 && !c.landlordHosts[host]) {
 		return 0, corehttp.NotFoundResponse(ctx)
 	}
-	id, err := corehttp.LandlordUserID(ctx)
+	id, err := middleware.SignedInOperator(ctx)
 	if err != nil {
 		return 0, unauthenticatedResponse(ctx)
 	}
@@ -69,7 +62,9 @@ type landlordView struct {
 // landlordAbilities are the operator's Gate answers for the Tenants workspace.
 type landlordAbilities struct {
 	Create, Update, Archive, AddDomain, RemoveDomain, Migrate, Transfer bool
-	ViewTiers, CreateTier, UpdateTier, DeleteTier                       bool
+	// ManageOwners is tenancy.owners.manage (ADR-23 R62.3, R62.4).
+	ManageOwners                                  bool
+	ViewTiers, CreateTier, UpdateTier, DeleteTier bool
 }
 
 // Old returns the flashed value for a field, or fallback.
@@ -102,7 +97,7 @@ func (c *LandlordController) open(ctx contractshttp.Context, ability, title, sec
 	return frame, landlordView{old: form.Old, can: landlordAbilities{
 		Create: allows("tenancy.tenants.create"), Update: allows("tenancy.tenants.update"), Archive: allows("tenancy.tenants.delete"),
 		AddDomain: allows("tenancy.domains.create"), RemoveDomain: allows("tenancy.domains.delete"),
-		Migrate: allows("tenancy.databases.migrate"), Transfer: allows("tenancy.databases.transfer"),
+		Migrate: allows("tenancy.databases.migrate"), Transfer: allows("tenancy.databases.transfer"), ManageOwners: allows("tenancy.owners.manage"),
 		ViewTiers: allows("tenancy.tiers.view"), CreateTier: allows("tenancy.tiers.create"),
 		UpdateTier: allows("tenancy.tiers.update"), DeleteTier: allows("tenancy.tiers.delete"),
 	}}, nil
@@ -118,12 +113,6 @@ func landlordFailure(ctx contractshttp.Context, err error, back string, old map[
 			o.Old = validation.Old
 		}
 		return corehttp.ValidationResponse(ctx, o)
-	case errors.Is(err, corecontracts.ErrTenantOwnerExists):
-		return corehttp.FailedResponse(ctx, 409, corehttp.Text(ctx, "tenancy.this_tenant_already_has_a_tenant", nil), o)
-	case errors.Is(err, corecontracts.ErrTenantOwnerMissing):
-		return corehttp.FailedResponse(ctx, 409, corehttp.Text(ctx, "tenancy.this_tenant_has_no_owner_yet", nil), o)
-	case errors.Is(err, corecontracts.ErrInvalidTenantOwner):
-		return corehttp.FailedResponse(ctx, 422, corehttp.Text(ctx, "tenancy.review_the_tenant_owner_name_email", nil), o)
 	case errors.Is(err, domain.ErrInvalid):
 		return corehttp.FailedResponse(ctx, 422, corehttp.Text(ctx, "tenancy.review_the_submitted_values_and_choose", nil), o)
 	case errors.Is(err, domain.ErrNotFound):
@@ -176,7 +165,3 @@ func (c *LandlordController) SetJobs(jobs corecontracts.JobDispatcher) { c.jobs 
 
 // SetDatabases enables isolated tenant databases created on demand.
 func (c *LandlordController) SetDatabases(databases *usecases.Databases) { c.databases = databases }
-
-func (c *LandlordController) SetOwnerProvisioner(provision OwnerProvisioner) {
-	c.ownerProvisioner = provision
-}

@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  CORE_CANDIDATE: 5a81469f6c5df92ae80b14c9a0dd50acb247d554
+  CORE_CANDIDATE: f0229267ed61b86bbf457df93d1ba0747496e6a6
 
 jobs:
   testbench:
@@ -31,7 +31,10 @@ jobs:
       GOWORK: 'off'
       GOTOOLCHAIN: local
       GOMAXPROCS: '2'
-      GOFLAGS: '-p=2'
+      # The Defender profile compiles the _testbench suites with Defender's
+      # accounttest (ADR-23 R59.4 case 2); the alternative-provider app has
+      # no Defender dependency, so that support sits behind this build tag.
+      GOFLAGS: ${{ matrix.provider == 'defender' && '-p=2 -tags=testbench_defender' || '-p=2' }}
       TESTBENCH_APP: .testbench/app
       APP_ENV: testing
       FAKEAUTH_TEST_ONLY: ${{ matrix.provider == 'fakeauth' && '1' || '0' }}
@@ -56,7 +59,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/defender
-          ref: aeec8c94a63092f98e412f16ceb94c1f2c1caca1
+          ref: 19b73f7ad8c196c4585f6c13a7fef2a0b6cf991c
           path: defender
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
@@ -158,6 +161,53 @@ jobs:
         if: failure()
         run: test ! -f testbench-serve.log || tail -n 100 testbench-serve.log
 
+  postgres:
+    name: Real PostgreSQL storage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: gorazana-disposable-ci
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      GOPRIVATE: ${{ github.event.repository.private && 'github.com/gorazana/*' || '' }}
+      GH_TOKEN: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
+      GIT_TERMINAL_PROMPT: '0'
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+      GOMAXPROCS: '2'
+      GOFLAGS: '-p=2'
+      TENANCY_TEST_POSTGRES_DSN: postgres://postgres:gorazana-disposable-ci@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Configure private Go module access
+        if: github.event.repository.private
+        run: gh auth setup-git --hostname github.com
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.26.11'
+      - name: Tenancy storage against real PostgreSQL
+        run: |
+          set -o pipefail
+          go test -mod=mod -race -count=1 -v ./database/... | tee "$RUNNER_TEMP/postgres-tenancy.log"
+          grep -q '^--- PASS: TestPostgreSQLTenantStorage ' "$RUNNER_TEMP/postgres-tenancy.log"
+          if grep -E '^\s*--- SKIP: .*(Postgres|PostgreSQL)' "$RUNNER_TEMP/postgres-tenancy.log"; then
+            echo '::error::A PostgreSQL test skipped although a disposable server was supplied.'
+            exit 1
+          fi
+
   windows:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: windows-latest
@@ -213,13 +263,13 @@ jobs:
   # Minor releases require manual opt-in and an actual [release:next-minor] main commit.
   # Every testbench profile and Windows must succeed for that exact commit.
   tag_minor_release:
-    needs: [testbench, windows]
+    needs: [testbench, postgres, windows]
     if: >-
       always() && !cancelled() &&
       github.event_name == 'workflow_dispatch' && inputs.release_minor &&
       github.repository == 'gorazana/tenancy' &&
       github.ref == 'refs/heads/main' &&
-      needs.testbench.result == 'success' && needs.windows.result == 'success'
+      needs.testbench.result == 'success' && needs.postgres.result == 'success' && needs.windows.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

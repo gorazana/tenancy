@@ -1,8 +1,9 @@
 package landlord
 
 import (
-	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
+
+	"github.com/gorazana/tenancy/internal/accountkeys"
 )
 
 // DetachLandlordAccounts preserves membership identifiers while moving account
@@ -15,7 +16,7 @@ func (*DetachLandlordAccounts) Signature() string {
 }
 
 func (*DetachLandlordAccounts) Up() error {
-	return coredatabase.DetachAccountForeignKeys(facades.Schema(), "tenant_landlord_access")
+	return accountkeys.Detach(facades.Schema(), "tenant_landlord_access")
 }
 
 // A replacement provider may not own any SQL account table. Rolling back does

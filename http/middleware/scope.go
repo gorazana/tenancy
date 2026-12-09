@@ -7,17 +7,16 @@ import (
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/domain"
+	"github.com/gorazana/tenancy/usecases"
 )
 
 const SelectionKey = "tenancy.tenant_id"
 
-type tenantKey struct{}
-
-func Current(ctx context.Context) (*domain.Tenant, bool) {
-	t, ok := ctx.Value(tenantKey{}).(*domain.Tenant)
-	return t, ok
-}
+// Current is the tenant core's core.tenant stage entered for this request
+// (tenancy.Tenants.Enter read it under the tenant's lock).
+func Current(ctx context.Context) (*domain.Tenant, bool) { return usecases.Entered(ctx) }
 
 func LandlordHosts(hosts []string) map[string]bool {
 	result := map[string]bool{}
@@ -30,11 +29,11 @@ func LandlordHosts(hosts []string) map[string]bool {
 }
 func Secure() contractshttp.Middleware { return corehttp.SecurityHeaders() }
 
-// Scope requires the tenant realm installed by Domains and an authenticated
-// tenant account. Selecting a landlord operator context never authenticates tenant users.
+// Scope requires a tenant request (core's core.tenant stage entered the
+// host's tenant) and an authenticated tenant account. Selecting a landlord operator context never authenticates tenant users.
 func Scope() contractshttp.Middleware {
 	return handler{signature: "tenancy.scope", handle: func(ctx contractshttp.Context) {
-		if _, ok := Current(ctx); !ok {
+		if kernelscope.From(ctx).Tenant == 0 {
 			if _, err := landlordUserID(ctx); err != nil {
 				refuseIdentity(ctx, err)
 				return
@@ -52,8 +51,8 @@ func Scope() contractshttp.Middleware {
 
 // Identity seams for tests.
 var (
-	userID         = corehttp.UserID
-	landlordUserID = corehttp.LandlordUserID
+	userID         = SignedIn
+	landlordUserID = SignedInOperator
 )
 
 // refuseIdentity answers 401, or 503 with Retry-After when the identity

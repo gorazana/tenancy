@@ -83,7 +83,7 @@ func (s *tenantStorage) Identity(_ context.Context, connection string) (string, 
 	}
 	return "identity-" + connection, nil
 }
-func (*tenantStorage) Migrate(context.Context, string) error                  { return nil }
+func (*tenantStorage) Prepare(context.Context, string) error                  { return nil }
 func (*tenantStorage) ValidateTransfer(context.Context, string, string) error { return nil }
 func (s *tenantStorage) Empty(context.Context, string, uint) (bool, error)    { return s.empty, nil }
 func (s *tenantStorage) Copy(_ context.Context, _ uint, _, _ string, resume bool) error {
@@ -229,8 +229,8 @@ func TestTransferRejectsAliasedPhysicalSourceAndSharedStorage(t *testing.T) {
 	}
 }
 
-// hostRepository answers FindByHost from a queue, so a test can move the
-// domain between the routing lookup and the lookup under the lock.
+// hostRepository answers FindByHost and Get from a queue, so a test can
+// change the tenant between the lookup before the lock and the one under it.
 type hostRepository struct {
 	contracts.Repository
 	answers []*domain.Tenant
@@ -238,6 +238,10 @@ type hostRepository struct {
 }
 
 func (r *hostRepository) FindByHost(context.Context, string) (*domain.Tenant, error) {
+	return r.next()
+}
+func (r *hostRepository) Get(context.Context, uint) (*domain.Tenant, error) { return r.next() }
+func (r *hostRepository) next() (*domain.Tenant, error) {
 	answer := r.answers[min(r.calls, len(r.answers)-1)]
 	r.calls++
 	if answer == nil {
@@ -247,25 +251,23 @@ func (r *hostRepository) FindByHost(context.Context, string) (*domain.Tenant, er
 	return &v, nil
 }
 
-func TestEnterHostRechecksOwnershipUnderTheLock(t *testing.T) {
+func TestEnterRechecksTheTenantUnderTheLock(t *testing.T) {
 	active := &domain.Tenant{ID: 7, Connection: "shared", Status: domain.StatusActive}
-	other := &domain.Tenant{ID: 8, Connection: "shared", Status: domain.StatusActive}
 	suspended := &domain.Tenant{ID: 7, Connection: "shared", Status: domain.StatusSuspended}
 	moving := &domain.Tenant{ID: 7, Connection: "shared", Status: domain.StatusMoving}
 	for name, tc := range map[string]struct {
 		answers []*domain.Tenant
 		want    error
 	}{
-		"unknown host":       {[]*domain.Tenant{nil}, domain.ErrNotFound},
-		"domain moved":       {[]*domain.Tenant{active, other}, domain.ErrNotFound},
-		"domain removed":     {[]*domain.Tenant{active, nil}, domain.ErrNotFound},
+		"unknown":            {[]*domain.Tenant{nil}, domain.ErrNotFound},
+		"removed meanwhile":  {[]*domain.Tenant{active, nil}, domain.ErrNotFound},
 		"suspended":          {[]*domain.Tenant{active, suspended}, domain.ErrForbidden},
 		"moving":             {[]*domain.Tenant{active, moving}, domain.ErrBusy},
 		"active and current": {[]*domain.Tenant{active, active}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo, locks := &hostRepository{answers: tc.answers}, &tenantLocks{}
-			_, tenant, release, err := NewResolve(repo, locks).EnterHost(context.Background(), "org.example.test")
+			_, tenant, release, err := NewResolve(repo, locks).EnterTenant(context.Background(), 7)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}

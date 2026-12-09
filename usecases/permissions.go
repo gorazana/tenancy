@@ -3,77 +3,75 @@ package usecases
 import (
 	"context"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
 
-// Permissions installs every registered tenant permission catalogue in a
-// tenant's store through the core TenantPermissionInstaller (Access binds
-// it; Tenancy imports no Access code). Installing is idempotent and never
-// removes a grant. Licensing stays separate: a disabled module's
-// permissions are installed but its abilities still deny.
+// Permissions syncs every installed module's declared permissions into a
+// tenant's catalogue (core authz.SyncCatalogues in the tenant's scope, ADR-23
+// R42). Syncing is idempotent and never removes a permission or a grant.
+// Licensing stays separate: a disabled module's permissions are synced but
+// its abilities still deny.
 type Permissions struct {
-	tenants   contracts.Repository
-	locks     contracts.Locks
-	installer corecontracts.TenantPermissionInstaller
+	tenants contracts.Repository
+	locks   contracts.Locks
+	sync    func(context.Context) error
 }
 
-func NewPermissions(tenants contracts.Repository, locks contracts.Locks, installer corecontracts.TenantPermissionInstaller) *Permissions {
-	return &Permissions{tenants: tenants, locks: locks, installer: installer}
+// NewPermissions takes the catalogue sync to run in a tenant's scope; a nil
+// sync syncs nothing.
+func NewPermissions(tenants contracts.Repository, locks contracts.Locks, sync func(context.Context) error) *Permissions {
+	return &Permissions{tenants: tenants, locks: locks, sync: sync}
 }
 
-// Execute installs every catalogue in one tenant under its operation lock.
-// grantOwner adds them to the tenant's provisioned owner role (if any).
-func (a *Permissions) Execute(ctx context.Context, id uint, grantOwner bool) (int, error) {
-	if a == nil || a.installer == nil {
-		return 0, nil
+// Execute syncs one tenant's catalogue under its operation lock.
+func (a *Permissions) Execute(ctx context.Context, id uint) error {
+	if a == nil || a.sync == nil {
+		return nil
 	}
 	ctx, release, err := a.locks.Acquire(ctx, lockKey(id), true)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer release()
 	tenant, err := a.tenants.Get(ctx, id)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return a.locked(ctx, tenant, grantOwner)
+	return a.locked(ctx, tenant)
 }
 
-// locked installs for a tenant whose operation lock the caller holds.
-func (a *Permissions) locked(ctx context.Context, tenant *domain.Tenant, grantOwner bool) (int, error) {
-	if a == nil || a.installer == nil {
-		return 0, nil
+// locked syncs for a tenant whose operation lock the caller holds.
+func (a *Permissions) locked(ctx context.Context, tenant *domain.Tenant) error {
+	if a == nil || a.sync == nil {
+		return nil
 	}
 	if tenant.Status == domain.StatusMoving || tenant.PendingConnection != "" {
-		return 0, domain.ErrBusy
+		return domain.ErrBusy
 	}
-	scoped := contracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant.ID)), tenant.Connection)
-	return a.installer.InstallRegistered(scoped, grantOwner)
+	return a.sync(tenantScope(ctx, tenant))
 }
 
-// TenantPermissionsResult is one tenant's outcome of All.
-type TenantPermissionsResult struct {
-	Tenant domain.Tenant
-	Added  int
-}
-
-// All installs every catalogue in every tenant, archived ones included (as
-// tenant:migrate --all migrates them), stopping at the first failure.
-func (a *Permissions) All(ctx context.Context, grantOwner bool) ([]TenantPermissionsResult, error) {
+// All syncs every tenant, archived ones included (as tenant:migrate --all
+// migrates them), stopping at the first failure. It returns the tenants
+// synced so far.
+func (a *Permissions) All(ctx context.Context) ([]domain.Tenant, error) {
 	tenants, err := a.tenants.List(ctx)
 	if err != nil {
 		return nil, err
 	}
-	results := make([]TenantPermissionsResult, 0, len(tenants))
+	synced := make([]domain.Tenant, 0, len(tenants))
 	for _, tenant := range tenants {
-		added, err := a.Execute(ctx, tenant.ID, grantOwner)
-		if err != nil {
-			return results, err
+		if err := a.Execute(ctx, tenant.ID); err != nil {
+			return synced, err
 		}
-		results = append(results, TenantPermissionsResult{Tenant: tenant, Added: added})
+		synced = append(synced, tenant)
 	}
-	return results, nil
+	return synced, nil
+}
+
+// tenantScope enters tenant's scope and store for work under its lock.
+func tenantScope(ctx context.Context, tenant *domain.Tenant) context.Context {
+	return contracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant.ID)), tenant.Connection)
 }

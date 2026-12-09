@@ -20,7 +20,7 @@ func (*TenancyReadSourcesProvider) Integrates() []string {
 }
 
 func (*TenancyReadSourcesProvider) Relationship() binding.Relationship {
-	return binding.Relationship{Dependencies: []string{corecontracts.ReadSourceRegistryBinding, AdministrationBinding, corecontracts.PermissionCheckerBinding}}
+	return binding.Relationship{Dependencies: []string{corecontracts.ReadSourceRegistryBinding, AdministrationBinding}}
 }
 func (*TenancyReadSourcesProvider) Register(foundation.Application) {}
 func (*TenancyReadSourcesProvider) Boot(app foundation.Application) {
@@ -33,11 +33,7 @@ func (*TenancyReadSourcesProvider) Boot(app foundation.Application) {
 		if err != nil {
 			return err
 		}
-		checker, err := makeService[corecontracts.PermissionChecker](app, corecontracts.PermissionCheckerBinding)
-		if err != nil {
-			return err
-		}
-		return registry.RegisterSource(&readsources.CurrentProfile{Admin: admin, Permissions: checker})
+		return registry.RegisterSource(&readsources.CurrentProfile{Admin: admin})
 	})
 }
 

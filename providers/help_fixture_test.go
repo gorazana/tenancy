@@ -23,6 +23,7 @@ import (
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/http/pipeline"
 	"github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/core/kernel/subject"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/core/testing/fakes"
 	"github.com/gorazana/core/ui"
@@ -60,6 +61,8 @@ func newHelpFixture(t *testing.T) helpFixture {
 		t.Fatal(err)
 	}
 	registerHelp(app)
+	security.Declarations.Add(module.For(app, "tenancy"), helpPermissions...)
+	security.Declarations.Add(module.For(app, "tenancy"), selfProfilePermissions...)
 
 	router := &helpRouter{}
 	app.Instance(binding.Route, router)
@@ -85,10 +88,11 @@ func newHelpFixture(t *testing.T) helpFixture {
 	return helpFixture{app: app, registry: registry}
 }
 
-type helpIdentity struct{}
-
-func (helpIdentity) UserID(ctx context.Context) (uint, error) {
-	return uint(scope.From(ctx).Actor.ID), nil
+// helpPermissions are the platform pages' permissions the fixture declares.
+var helpPermissions = []security.Permission{
+	{Name: "tenancy.tenants.create", Available: security.InstallationOnly},
+	{Name: "tenancy.tenants.view", Available: security.InstallationOnly},
+	{Name: "tenancy.tiers.view", Available: security.InstallationOnly},
 }
 
 type helpActors struct{ contracts.WorkspaceActors }
@@ -114,12 +118,27 @@ func (l *helpLog) WithContext(context.Context) contractslog.Log { return l }
 func (*helpLog) Warningf(string, ...any)                        {}
 func (*helpLog) Errorf(string, ...any)                          {}
 
-// Each grant belongs to the trusted tenant and actor passed through the real
-// Core Gate registration. No detached Help actor or audience is constructed.
+// Each grant belongs to the trusted tenant and actor in scope, read through
+// core's Gate abilities (authz.Register). No detached Help actor or audience
+// is constructed.
 type helpGrants map[scope.TenantID]map[uint]map[string]bool
 
-func (g helpGrants) Allows(ctx context.Context, actor uint, permission string) (bool, error) {
-	return g[scope.From(ctx).Tenant][actor][permission], nil
+// helpSecurity is security.permissions over helpGrants. As a provider's
+// realm catalogues do, it holds an installation-only permission only in
+// installation scope and a tenant permission only in a tenant.
+type helpSecurity struct {
+	security.Permissions
+	grants helpGrants
+}
+
+func (h helpSecurity) Allows(ctx context.Context, permission string, _ ...subject.Ref) (bool, error) {
+	current := scope.From(ctx)
+	for _, declared := range append(append([]security.Permission(nil), helpPermissions...), selfProfilePermissions...) {
+		if declared.Name == permission && (declared.Available == security.InstallationOnly) != (current.Tenant == 0) {
+			return false, nil
+		}
+	}
+	return h.grants[current.Tenant][uint(current.Actor.ID)][permission], nil
 }
 
 func (f helpFixture) controller(t *testing.T, grants helpGrants, before func(context.Context, string, map[string]any) contractsaccess.Response) *corecontrollers.WorkspaceController {
@@ -127,7 +146,7 @@ func (f helpFixture) controller(t *testing.T, grants helpGrants, before func(con
 	previous := framework.App
 	framework.App = f.app
 	t.Cleanup(func() { framework.App = previous })
-	f.app.Instance(contracts.CurrentIdentityBinding, helpIdentity{})
+	f.app.Instance(security.PermissionsBinding, helpSecurity{grants: grants})
 	f.app.Instance(contracts.WorkspaceActorsBinding, helpActors{})
 	f.app.Instance(contracts.TranslatorBinding, helpTranslator{})
 	f.app.Instance(binding.Log, &helpLog{})
@@ -136,15 +155,11 @@ func (f helpFixture) controller(t *testing.T, grants helpGrants, before func(con
 		gate.Before(before)
 	}
 	f.app.Instance(binding.Gate, gate)
-	if err := authz.RegisterPermissions(f.app, gate, "tenancy", []security.Permission{
-		{Name: "tenancy.tenants.create"},
-		{Name: "tenancy.tenants.view"},
-		{Name: "tenancy.tiers.view"},
-	}, corehttp.LandlordUserID, grants, &helpLog{}); err != nil {
+	if err := authz.Register(f.app); err != nil {
 		t.Fatal(err)
 	}
 	workspaceRegistry := workspace.NewRegistry()
-	if err := bootSelfProfile(f.app, grants, workspaceRegistry); err != nil {
+	if err := bootSelfProfile(workspaceRegistry); err != nil {
 		t.Fatal(err)
 	}
 	service := usecases.NewWorkspace(workspaceRegistry, helpPreferences{}, nil)

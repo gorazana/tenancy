@@ -1,14 +1,9 @@
 package providers
 
 import (
-	"context"
-
 	"github.com/goravel/framework/contracts/foundation"
-	coreauthz "github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/contracts/security"
-	corehttp "github.com/gorazana/core/http"
-	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/tenancy/http/controllers"
 	"github.com/gorazana/tenancy/usecases"
@@ -32,15 +27,7 @@ func registerSelfProfile(app foundation.Application) {
 	})
 }
 
-func bootSelfProfile(app foundation.Application, checker corecontracts.PermissionChecker, registry corecontracts.WorkspaceRegistry) error {
-	if err := coreauthz.RegisterPermissions(app, app.MakeGate(), "tenancy", selfProfilePermissions, func(ctx context.Context) (uint, error) {
-		if kernelscope.From(ctx).Tenant == 0 {
-			return 0, corehttp.ErrUnauthenticated
-		}
-		return corehttp.UserID(ctx)
-	}, checker, app.MakeLog()); err != nil {
-		return err
-	}
+func bootSelfProfile(registry corecontracts.WorkspaceRegistry) error {
 	return registry.Register(corecontracts.WorkspaceApp{Key: controllers.ProfileWorkspaceKey, Name: "tenancy.profile", Icon: "profile", Group: "organisation", Tone: "secondary", Order: 21,
 		Sections: []corecontracts.WorkspaceSection{{Key: "profile", Label: "tenancy.profile", Href: "/settings/profile", Glyph: "profile", Ability: "tenancy.profile.view"}}})
 }

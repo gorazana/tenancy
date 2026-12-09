@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/errs"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
@@ -80,7 +80,7 @@ func TestTenantURLsSchemeComesOnlyFromTrustedConfiguration(t *testing.T) {
 		})
 	}
 	for _, app := range []string{"", "/platform", "ftp://platform.example.test", "https://user:password@platform.example.test"} {
-		if got, err := NewURLs(metadata, domain.PublicOriginConfig{AppURL: app, Secure: true}).URL(ctx, "/inbox"); got != "" || !errors.Is(err, corecontracts.ErrTenantUnavailable) {
+		if got, err := NewURLs(metadata, domain.PublicOriginConfig{AppURL: app, Secure: true}).URL(ctx, "/inbox"); got != "" || !errs.Is(err, "tenancy.urls.unavailable") {
 			t.Fatalf("invalid configuration accepted: %q, %v", got, err)
 		}
 	}
@@ -120,7 +120,7 @@ func TestTenantURLsRequireAvailableMatchingScopeAndDomain(t *testing.T) {
 				metadata.rows[11] = row
 			}
 			got, err := service.URL(ctx, "/messages/c/one")
-			if got != "" || !errors.Is(err, corecontracts.ErrTenantUnavailable) {
+			if got != "" || !errs.Is(err, "tenancy.urls.unavailable") {
 				t.Fatalf("unavailable tenant produced %q, %v", got, err)
 			}
 			if name == "missing scope" && len(metadata.requested) != 0 {

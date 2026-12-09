@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	corecontracts "github.com/gorazana/core/contracts"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	"hash"
 	"slices"
 	"strings"
@@ -183,7 +183,7 @@ func (m *Manager) Copy(ctx context.Context, tenantID uint, source, target string
 		return err
 	}
 	for _, table := range sourceRetired {
-		at := slices.IndexFunc(held, func(t corecontracts.TenantTableDefinition) bool { return t.Name == table.Name })
+		at := slices.IndexFunc(held, func(t tenancycontracts.TenantTableDefinition) bool { return t.Name == table.Name })
 		if at >= 0 {
 			if !sameColumns(table, held[at]) {
 				return fmt.Errorf("tenant transfer cannot carry retained table %s: its columns differ between source and target", table.Name)
@@ -293,7 +293,7 @@ func (m *Manager) Cleanup(ctx context.Context, name string, tenantID uint) error
 
 // deleteRows deletes one tenant's rows from tables in reverse order: retired
 // children, then retired parents, then registered tables, children first.
-func deleteRows(ctx context.Context, tx *sql.Tx, c connection, tables []corecontracts.TenantTableDefinition, tenantID uint) error {
+func deleteRows(ctx context.Context, tx *sql.Tx, c connection, tables []tenancycontracts.TenantTableDefinition, tenantID uint) error {
 	for i := len(tables) - 1; i >= 0; i-- {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+c.table(tables[i].Name)+" WHERE tenant_id = "+c.placeholder(1), tenantID); err != nil {
 			return err
@@ -307,7 +307,7 @@ type digest struct {
 	Hash  [sha256.Size]byte
 }
 
-func copyTable(ctx context.Context, read, write *sql.Tx, src, dst connection, table corecontracts.TenantTableDefinition, tenantID uint) (digest, error) {
+func copyTable(ctx context.Context, read, write *sql.Tx, src, dst connection, table tenancycontracts.TenantTableDefinition, tenantID uint) (digest, error) {
 	rows, err := read.QueryContext(ctx, selectTable(src, table), tenantID)
 	if err != nil {
 		return digest{}, err
@@ -348,10 +348,10 @@ func copyTable(ctx context.Context, read, write *sql.Tx, src, dst connection, ta
 	copy(result.Hash[:], h.Sum(nil))
 	return result, nil
 }
-func selectTable(c connection, table corecontracts.TenantTableDefinition) string {
+func selectTable(c connection, table tenancycontracts.TenantTableDefinition) string {
 	return "SELECT " + columnsSQL(table.Columns) + " FROM " + c.table(table.Name) + " WHERE tenant_id = " + c.placeholder(1) + " ORDER BY " + columnsSQL(table.PrimaryKey)
 }
-func tableDigest(ctx context.Context, tx *sql.Tx, c connection, table corecontracts.TenantTableDefinition, tenantID uint) (digest, error) {
+func tableDigest(ctx context.Context, tx *sql.Tx, c connection, table tenancycontracts.TenantTableDefinition, tenantID uint) (digest, error) {
 	rows, err := tx.QueryContext(ctx, selectTable(c, table), tenantID)
 	if err != nil {
 		return digest{}, err
@@ -399,7 +399,7 @@ func hashValues(h hash.Hash, values []any) error {
 	return err
 }
 
-func advanceSequences(ctx context.Context, tx *sql.Tx, c connection, table corecontracts.TenantTableDefinition) error {
+func advanceSequences(ctx context.Context, tx *sql.Tx, c connection, table tenancycontracts.TenantTableDefinition) error {
 	for _, column := range table.Columns {
 		var sequence sql.NullString
 		if err := tx.QueryRowContext(ctx, "SELECT pg_get_serial_sequence($1, $2)", c.table(table.Name), column).Scan(&sequence); err != nil {

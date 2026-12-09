@@ -9,8 +9,11 @@ import (
 	"io"
 	"strings"
 
+	coreauthz "github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
 	kernelscope "github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/core/kernel/subject"
+	"github.com/gorazana/core/readsource"
 	"github.com/gorazana/tenancy/domain"
 	"github.com/gorazana/tenancy/usecases"
 )
@@ -25,10 +28,13 @@ const logoRef = "current-logo"
 func labels(en, fr string) map[string]string { return map[string]string{"en": en, "fr": fr} }
 
 // CurrentProfile is a one-record read source scoped by trusted host resolution.
-// Admin is used only with the tenant ID derived from that scope.
+// Admin is used only with the tenant ID derived from that scope. It
+// authorises the actor already in scope, never another one (ADR-23 R59.8.4).
 type CurrentProfile struct {
-	Admin       *usecases.Administration
-	Permissions corecontracts.PermissionChecker
+	Admin *usecases.Administration
+	// Allows answers a permission for the actor in ctx's scope; nil means
+	// core authz.Allows.
+	Allows func(ctx context.Context, permission string, refs ...subject.Ref) (bool, error)
 }
 
 var _ corecontracts.ReadSource = (*CurrentProfile)(nil)
@@ -58,10 +64,15 @@ func (s *CurrentProfile) Schema() corecontracts.ReadSourceSchema {
 
 func (s *CurrentProfile) authorize(ctx context.Context, actor corecontracts.ReadActor) (kernelscope.Scope, error) {
 	scope := kernelscope.From(ctx)
-	if scope.Tenant == 0 || actor.UserID == 0 || s.Permissions == nil {
+	if scope.Tenant == 0 || !readsource.InScope(ctx, actor) {
 		return kernelscope.Scope{}, corecontracts.ErrReadAccessDenied
 	}
-	allowed, err := s.Permissions.Allows(ctx, actor.UserID, profileAbility)
+	allows := s.Allows
+	if allows == nil {
+		allows = coreauthz.Allows
+	}
+	// The actor in scope is asked on the unchanged ctx (no substitution).
+	allowed, err := allows(ctx, profileAbility)
 	if err != nil {
 		return kernelscope.Scope{}, err
 	}

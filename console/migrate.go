@@ -58,9 +58,9 @@ func (*Migrate) Handle(ctx console.Context) error {
 	if all {
 		err = migrate.All(ctx)
 		if err == nil {
-			// New modules' permissions appear in every tenant, but nothing is
-			// granted: owners keep explicit-grant semantics (UX-01).
-			err = installAll(ctx, false)
+			// New modules' permissions appear in every tenant's catalogue:
+			// owners hold them (ADR-23 R43); nothing else is granted.
+			err = installAll(ctx)
 		}
 	} else {
 		err = migrate.Execute(ctx, uint(id))

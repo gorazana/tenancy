@@ -549,7 +549,7 @@ func TestRetainedInspectorRefusesSQLiteInitializationStatements(t *testing.T) {
 }
 
 // P5: each tenant store reports which requested migration signatures its
-// tenant_migrations table records, so a store that lost every table of a
+// core_scoped_migrations table records, so a store that lost every table of a
 // retired module is still known to have held them.
 func TestRetainedInspectorReportsRecordedTenantMigrations(t *testing.T) {
 	directory := t.TempDir()
@@ -562,8 +562,8 @@ func TestRetainedInspectorReportsRecordedTenantMigrations(t *testing.T) {
 		`INSERT INTO tenants VALUES (1, 'active', 'lost', '', ''), (2, 'active', 'fresh', '', '')`,
 	)
 	retainedFixture(t, shared, `CREATE TABLE old_items (tenant_id INTEGER, value TEXT)`,
-		`CREATE TABLE tenant_migrations (signature VARCHAR(255) PRIMARY KEY)`, `INSERT INTO tenant_migrations VALUES ('m_old'), ('m_other')`)
-	retainedFixture(t, lost, `CREATE TABLE tenant_migrations (signature VARCHAR(255) PRIMARY KEY)`, `INSERT INTO tenant_migrations VALUES ('m_old')`)
+		`CREATE TABLE core_scoped_migrations (signature VARCHAR(255) PRIMARY KEY)`, `INSERT INTO core_scoped_migrations VALUES ('m_old'), ('m_other')`)
+	retainedFixture(t, lost, `CREATE TABLE core_scoped_migrations (signature VARCHAR(255) PRIMARY KEY)`, `INSERT INTO core_scoped_migrations VALUES ('m_old')`)
 	retainedFixture(t, fresh, `CREATE TABLE unrelated (value TEXT)`)
 	options := retainedOptions(landlord)
 	options.Shared = "shared"

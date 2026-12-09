@@ -20,6 +20,27 @@ export interface APITenantRecord {
 }
 export interface APICreatedTenant {
   tenant?: any /* domain.Tenant */;
+  /**
+   * OwnerInvitation reports the owner invitation when an owner was named
+   * (ADR-23 R62.3).
+   */
+  owner_invitation?: APIOwnerInvitation;
+  /**
+   * Warning says the tenant's permissions were not installed.
+   */
+  warning?: string;
+}
+/**
+ * APIOwnerInvitation is the owner invitation of a creation. Link is the
+ * one-time invitation link, returned to a person only and in this response
+ * only; a Service credential never receives it (ADR-23 R62.1).
+ */
+export interface APIOwnerInvitation {
+  status: string;
+  email: string;
+  expires_at?: string;
+  link?: string;
+  reason?: string;
 }
 export interface APITenantSummary {
   id: number /* uint */;
@@ -94,53 +115,37 @@ export interface TenantPage {
   owner_name: string;
   owner_email: string;
   owner_ready: boolean;
+  /**
+   * OwnerInvitationReady shows the owner invitation form (people tab):
+   * an identity provider that may invite is bound (ADR-23 R43).
+   */
   owner_invitation_ready?: boolean;
   /**
-   * Owner is the provisioned tenant owner, read on the people tab only.
+   * Owners lists the pending owner invitations and reset links on the
+   * people tab, never their links (ADR-23 R62.4).
    */
-  owner?: TenantOwner;
+  owners?: TenantOwners;
   /**
-   * OneTimeReveal is the owner's generated temporary password, present on
-   * the one render after the owner was created or reset (PWD-01). It is the
-   * only credential the page ever receives.
+   * LinkReveal is a one-time link just issued by this operator, shown on
+   * the next page only (ADR-23 R62.1).
    */
-  one_time_reveal?: OneTimeReveal;
-  /**
-   * OwnerUnavailable reports that the tenant's store could not be read.
-   */
-  owner_unavailable?: boolean;
+  link_reveal?: LinkReveal;
   checks: SetupCheck[];
   checks_done: number /* int */;
   checks_total: number /* int */;
   database_alerts?: Alert;
   database?: TenantDatabase;
 }
-/**
- * OneTimeReveal shows a generated temporary password once, with its account.
- */
-export interface OneTimeReveal {
-  name: string;
-  email: string;
-  value: string;
-}
-/**
- * TenantOwner describes the tenant's owner without any credential.
- */
-export interface TenantOwner {
-  name: string;
-  email: string;
-  /**
-   * Status is the owner account's status (active, inactive, ...).
-   */
-  status: string;
-  password_change_required: boolean;
-}
 export interface TenantAbilities {
   update: boolean;
   archive: boolean;
   add_domain: boolean;
   remove_domain: boolean;
-  provision_owner: boolean;
+  /**
+   * ManageOwners offers the people tab's owner invitation and link
+   * actions (tenancy.owners.manage, ADR-23 R62.4).
+   */
+  manage_owners: boolean;
   migrate: boolean;
   transfer: boolean;
 }
@@ -192,6 +197,38 @@ export interface TenantDatabase {
   can_isolate: boolean;
   schema_known: boolean;
   schema_pending: number /* int */;
+}
+/**
+ * TenantOwners are a tenant's pending owner links, without their secrets.
+ */
+export interface TenantOwners {
+  invitations: PendingOwnerLink[];
+  resets: PendingOwnerLink[];
+}
+/**
+ * PendingOwnerLink is one pending owner link: who it is for, when it
+ * expires and whether the issuing call emailed it (ADR-23 R64.3 §4). The
+ * link itself is never listed.
+ */
+export interface PendingOwnerLink {
+  account: number /* uint64 */;
+  name: string;
+  email: string;
+  issued_at: string;
+  expires_at: string;
+  mailed: boolean;
+}
+/**
+ * LinkReveal shows a one-time invitation or reset link once to the operator
+ * who issued it (ADR-23 R62.1).
+ */
+export interface LinkReveal {
+  name: string;
+  email: string;
+  purpose: string;
+  url: string;
+  expires_at: string;
+  mailed: boolean;
 }
 
 //////////
@@ -291,16 +328,31 @@ export interface TenantDrawer {
   license_options: Option[];
   can_isolate: boolean;
   servers: ServerOption[];
+  /**
+   * OwnerFields offers the optional owner to invite: the operator holds
+   * tenancy.owners.manage and an identity provider is bound (ADR-23 R62.3).
+   */
+  owner_fields: boolean;
 }
 export interface TenantForm {
   name: string;
   slug: string;
+  /**
+   * Host is the new tenant's required web address (ADR-23 R62.3).
+   */
+  host: string;
   tier_code: string;
   license_status: string;
   license_starts_at: string;
   license_ends_at: string;
   storage: string;
   server: string;
+  /**
+   * OwnerName and OwnerEmail optionally name the owner invited when the
+   * tenant is created (ADR-23 R43).
+   */
+  owner_name: string;
+  owner_email: string;
 }
 export interface ServerOption {
   key: string;

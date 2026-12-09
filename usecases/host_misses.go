@@ -19,7 +19,7 @@ const (
 // found tenants. It is bounded: when full and nothing has expired, a new
 // miss is not stored and the host is simply looked up again.
 //
-// The generation guards a race with invalidation: EnterHost records the
+// The generation guards a race with invalidation: Resolve.Host records the
 // generation before its lookup, and a miss is dropped if Forget ran
 // meanwhile (the domain may have been added after the lookup read).
 //

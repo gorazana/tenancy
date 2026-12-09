@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/goravel/framework/contracts/database/driver"
-	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	tenancycontracts "github.com/gorazana/tenancy/contracts"
@@ -21,7 +20,7 @@ func disposableName(operation string) string {
 	sum := sha256.Sum256([]byte(operation))
 	return "backup_verify_" + hex.EncodeToString(sum[:12])
 }
-func (m *Manager) Disposable(ctx context.Context, tenant uint, operation string, consume func(context.Context, corecontracts.TenantRestoreSession) error) (result error) {
+func (m *Manager) Disposable(ctx context.Context, tenant uint, operation string, consume func(context.Context, tenancycontracts.TenantRestoreSession) error) (result error) {
 	if tenant == 0 || operation == "" || consume == nil {
 		return errors.New("disposable restore requires an operation and tenant")
 	}
@@ -74,7 +73,7 @@ func (m *Manager) Disposable(ctx context.Context, tenant uint, operation string,
 			result = err
 		}
 	}()
-	if err = m.Migrate(ctx, name); err != nil {
+	if err = m.Prepare(ctx, name); err != nil {
 		return err
 	}
 	scoped := tenancycontracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant)), name)
@@ -122,13 +121,13 @@ type disposableSession struct {
 
 func (s *disposableSession) TenantID() uint    { return s.tenant }
 func (s *disposableSession) IsSuspended() bool { return true }
-func (s *disposableSession) Import(ctx context.Context, source uint, reader corecontracts.TenantRestoreSource, marker corecontracts.TenantRestoreMarker) error {
+func (s *disposableSession) Import(ctx context.Context, source uint, reader tenancycontracts.TenantRestoreSource, marker tenancycontracts.TenantRestoreMarker) error {
 	return s.manager.ImportSnapshot(ctx, source, reader, marker)
 }
-func (s *disposableSession) HasReceipt(ctx context.Context, marker corecontracts.TenantRestoreMarker) (bool, error) {
+func (s *disposableSession) HasReceipt(ctx context.Context, marker tenancycontracts.TenantRestoreMarker) (bool, error) {
 	return s.manager.RestoreReceipt(ctx, marker)
 }
-func (s *disposableSession) Snapshot(ctx context.Context, consume func(corecontracts.TenantSnapshotReader) error) error {
+func (s *disposableSession) Snapshot(ctx context.Context, consume func(tenancycontracts.TenantSnapshotReader) error) error {
 	return s.manager.Snapshot(ctx, consume)
 }
 func (s *disposableSession) Activate(context.Context) error {

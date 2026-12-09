@@ -7,19 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	kernelscope "github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/tenancy/contracts"
 	"io"
 	"slices"
 	"strconv"
 	"time"
-
-	corecontracts "github.com/gorazana/core/contracts"
-	kernelscope "github.com/gorazana/core/kernel/scope"
-	"github.com/gorazana/tenancy/contracts"
 )
 
 // Snapshot must be called while the tenant's exclusive operation lock is held.
 // Its transaction and reader cannot escape the callback.
-func (m *Manager) Snapshot(ctx context.Context, consume func(corecontracts.TenantSnapshotReader) error) error {
+func (m *Manager) Snapshot(ctx context.Context, consume func(contracts.TenantSnapshotReader) error) error {
 	scope := kernelscope.From(ctx)
 	store, selected := contracts.Store(ctx)
 	if scope.Tenant == 0 || !selected || consume == nil {
@@ -38,7 +36,7 @@ func (m *Manager) Snapshot(ctx context.Context, consume func(corecontracts.Tenan
 	if err != nil {
 		return err
 	}
-	byName := make(map[string]corecontracts.TenantTableDefinition, len(tables))
+	byName := make(map[string]contracts.TenantTableDefinition, len(tables))
 	for _, table := range tables {
 		byName[table.Name] = table
 	}
@@ -66,11 +64,11 @@ type snapshotReader struct {
 	tx         *sql.Tx
 	connection connection
 	tenantID   uint
-	tables     []corecontracts.TenantTableDefinition
-	byName     map[string]corecontracts.TenantTableDefinition
+	tables     []contracts.TenantTableDefinition
+	byName     map[string]contracts.TenantTableDefinition
 }
 
-func (r *snapshotReader) Tables() []corecontracts.TenantTableDefinition {
+func (r *snapshotReader) Tables() []contracts.TenantTableDefinition {
 	out := slices.Clone(r.tables)
 	for i := range out {
 		out[i].Columns = slices.Clone(out[i].Columns)
@@ -100,7 +98,7 @@ func (r *snapshotReader) WriteTable(ctx context.Context, name string, out io.Wri
 		if err != nil {
 			return count, err
 		}
-		encoded := make([]corecontracts.TenantSnapshotValue, len(values))
+		encoded := make([]contracts.TenantSnapshotValue, len(values))
 		for i, value := range values {
 			encoded[i], err = snapshotValue(value)
 			if err != nil {
@@ -115,8 +113,8 @@ func (r *snapshotReader) WriteTable(ctx context.Context, name string, out io.Wri
 	return count, rows.Err()
 }
 
-func snapshotValue(value any) (corecontracts.TenantSnapshotValue, error) {
-	out := corecontracts.TenantSnapshotValue{}
+func snapshotValue(value any) (contracts.TenantSnapshotValue, error) {
+	out := contracts.TenantSnapshotValue{}
 	switch v := value.(type) {
 	case nil:
 		out.Kind = "null"

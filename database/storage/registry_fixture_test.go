@@ -9,15 +9,15 @@ import (
 
 	"github.com/goravel/framework/contracts/database/driver"
 	"github.com/goravel/framework/contracts/database/schema"
-	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/core/module/manifest"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 )
 
 type fixtureMigration struct {
 	Signature string
-	Tables    []corecontracts.TenantTableDefinition
+	Tables    []tenancycontracts.TenantTableDefinition
 	Up        func(context.Context, schema.Schema) error
 }
 
@@ -58,11 +58,11 @@ func (f fixture) fixtureMigrations() []fixtureMigration {
 		out = append(out, fixtureMigration{Signature: migration.Signature, Up: migration.Up})
 	}
 	for _, name := range f.manager.tables {
-		out[0].Tables = append(out[0].Tables, corecontracts.TenantTableDefinition{Name: name})
+		out[0].Tables = append(out[0].Tables, tenancycontracts.TenantTableDefinition{Name: name})
 	}
 	return out
 }
-func fixtureSnapshotSchemas(t *testing.T, m *Manager) []corecontracts.TenantTableDefinition {
+func fixtureSnapshotSchemas(t *testing.T, m *Manager) []tenancycontracts.TenantTableDefinition {
 	t.Helper()
 	tables, err := m.SnapshotSchemas(t.Context())
 	if err != nil {

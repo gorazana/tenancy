@@ -15,10 +15,10 @@ func (l *countingLocks) Acquire(ctx context.Context, _ string, _ bool) (context.
 	return ctx, func() {}, nil
 }
 
-// PERF-F11: a host whose tenant is already marked as moving answers busy at
+// PERF-F11: a tenant already marked as moving answers busy at
 // once, without waiting for (or taking) the transfer's lock; every other
 // state is still decided under the lock.
-func TestEnterHostRefusesAMovingTenantWithoutTheLock(t *testing.T) {
+func TestEnterTenantRefusesAMovingTenantWithoutTheLock(t *testing.T) {
 	for name, tenant := range map[string]domain.Tenant{
 		"moving status":  {ID: 7, Status: domain.StatusMoving},
 		"pending marker": {ID: 7, Status: domain.StatusActive, PendingConnection: "tdb_new"},
@@ -26,7 +26,7 @@ func TestEnterHostRefusesAMovingTenantWithoutTheLock(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			locks := &countingLocks{}
-			_, _, _, err := NewResolve(&failingTenants{tenant: &tenant}, locks).EnterHost(context.Background(), "a.example.test")
+			_, _, _, err := NewResolve(&failingTenants{tenant: &tenant}, locks).EnterTenant(context.Background(), 7)
 			if !errors.Is(err, domain.ErrBusy) || locks.acquired != 0 {
 				t.Fatalf("err = %v after %d lock acquisitions; want ErrBusy and none", err, locks.acquired)
 			}
@@ -41,7 +41,7 @@ func TestEnterHostRefusesAMovingTenantWithoutTheLock(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			locks := &countingLocks{}
-			_, _, release, err := NewResolve(&failingTenants{tenant: &tc.tenant}, locks).EnterHost(context.Background(), "a.example.test")
+			_, _, release, err := NewResolve(&failingTenants{tenant: &tc.tenant}, locks).EnterTenant(context.Background(), 7)
 			if release != nil {
 				release()
 			}

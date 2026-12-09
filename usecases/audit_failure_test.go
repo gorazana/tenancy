@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	corecontracts "github.com/gorazana/core/contracts"
-	"github.com/gorazana/tenancy/contracts"
-	"github.com/gorazana/tenancy/domain"
 )
 
 type appendFailureWriter struct {
@@ -70,33 +68,5 @@ func TestRecorderOptionalWriterAndReporter(t *testing.T) {
 	recorder = Recorder{Writer: writer}
 	if got := recorder.done(context.Background(), "tenant.created", "tenant", nil, "", nil, nil, nil); got != nil || writer.calls != 1 {
 		t.Fatalf("missing reporter changed result or retried: %v / %d", got, writer.calls)
-	}
-}
-
-type auditCreateRepository struct {
-	contracts.Repository
-	created *domain.Tenant
-	err     error
-}
-
-func (r *auditCreateRepository) Create(context.Context, string, string, string, uint) (*domain.Tenant, error) {
-	return r.created, r.err
-}
-
-type auditCreateStorage struct{ contracts.Storage }
-
-func (auditCreateStorage) SharedConnection() string              { return "synthetic_shared" }
-func (auditCreateStorage) Migrate(context.Context, string) error { return nil }
-
-func TestManageCreateKeepsCreatedTenantWhenAuditAppendFails(t *testing.T) {
-	created := &domain.Tenant{ID: 7, Name: "Synthetic tenant"}
-	repo := &auditCreateRepository{created: created}
-	manage := NewManage(repo, auditCreateStorage{}, nil)
-	writer := &appendFailureWriter{err: errors.New("synthetic append failure")}
-	reports := 0
-	manage.Recorder = Recorder{Writer: writer, ReportFailure: func(context.Context) { reports++ }}
-	got, err := manage.Create(context.Background(), "Synthetic tenant", "synthetic-tenant", 1)
-	if err != nil || got != created || writer.calls != 1 || reports != 1 {
-		t.Fatalf("creation result=%v, error=%v, append calls=%d, reports=%d", got, err, writer.calls, reports)
 	}
 }

@@ -37,8 +37,9 @@ func (r *domainRepository) SetPrimaryDomain(_ context.Context, _ uint, host stri
 	return nil
 }
 func (r *domainRepository) RemoveDomain(_ context.Context, _ uint, host string) error {
-	if r.held.held == 0 {
-		return errors.New("domain removed without the tenant lock")
+	// ADR-23 R61.1: a host leaves a tenant only under its exclusive lock.
+	if r.held.held == 0 || !r.held.exclusive {
+		return errors.New("domain removed without the exclusive tenant lock")
 	}
 	r.removals++
 	return nil

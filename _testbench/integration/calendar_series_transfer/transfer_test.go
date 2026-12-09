@@ -10,12 +10,13 @@ import (
 	"github.com/goravel/framework/contracts/database/driver"
 	"github.com/goravel/framework/contracts/database/orm"
 	"github.com/goravel/framework/contracts/database/schema"
-	corecontracts "github.com/gorazana/core/contracts"
+	coretenancy "github.com/gorazana/core/contracts/tenancy"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/core/module/manifest"
+	tenancycontracts "github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/database/storage"
 	"github.com/gorazana/tenancy/providers"
 	_ "github.com/ncruces/go-sqlite3/driver"
@@ -150,14 +151,14 @@ func TestCalendarEnrollmentMarkerSurvivesVerifiedTenantCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := actual.Migrate(t.Context(), actual.SharedConnection()); err != nil {
+	if err := actual.Prepare(t.Context(), actual.SharedConnection()); err != nil {
 		t.Fatal(err)
 	}
 	tables, err := actual.SnapshotSchemas(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	var table corecontracts.TenantTableDefinition
+	var table tenancycontracts.TenantTableDefinition
 	for _, candidate := range tables {
 		if candidate.Name == "calendar_events" {
 			table = candidate
@@ -200,9 +201,13 @@ func TestCalendarEnrollmentMarkerSurvivesVerifiedTenantCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The fixture's one scoped migration stands in for core's runner.
+	manager.SetScopedMigrator(func(ctx context.Context, store coretenancy.Store, _ ...string) error {
+		return migration.Up(ctx, &transferSchema{o: cs[store.Connection]})
+	})
 	ctx := context.Background()
 	for _, name := range []string{"shared", "isolated"} {
-		if err := manager.Migrate(ctx, name); err != nil {
+		if err := manager.Prepare(ctx, name); err != nil {
 			t.Fatal(err)
 		}
 	}

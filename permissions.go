@@ -16,6 +16,7 @@ func Permissions() []security.Permission {
 		{Name: "tenancy.tenants.update", Available: security.InstallationOnly, Label: "Suspend or reactivate tenant tenants"},
 		{Name: "tenancy.domains.create", Available: security.InstallationOnly, Label: "Assign tenant domains"},
 		{Name: "tenancy.members.create", Available: security.InstallationOnly, Label: "Assign users to tenants"},
+		{Name: "tenancy.owners.manage", Available: security.InstallationOnly, Label: "Invite tenant owners and send them access links"},
 		{Name: "tenancy.databases.migrate", Available: security.InstallationOnly, Label: "Apply registered tenant database migrations"},
 		{Name: "tenancy.databases.transfer", Available: security.InstallationOnly, Label: "Transfer tenants between configured database connections"},
 	}

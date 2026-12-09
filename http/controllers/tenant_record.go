@@ -25,14 +25,13 @@ type recordInput struct {
 	OwnerEmail           string
 	OwnerReady           bool
 	OwnerInvitationReady bool
-	// Owner is the provisioned owner (people tab only); OwnerPassword is a
-	// generated password shown on this one render after create or reset.
-	Owner            *props.TenantOwner
-	OwnerPassword    string
-	OwnerUnavailable bool
-	StatusOptions    []props.Option
-	Checks           []props.SetupCheck
-	DatabaseAlerts   *props.Alert
+	// Owners are the pending owner links (people tab); LinkReveal a link
+	// just issued by this operator, shown once.
+	Owners         *props.TenantOwners
+	LinkReveal     *props.LinkReveal
+	StatusOptions  []props.Option
+	Checks         []props.SetupCheck
+	DatabaseAlerts *props.Alert
 	// Database is shown only on the database tab, to operators who may
 	// migrate or transfer.
 	Database props.TenantDatabase
@@ -51,12 +50,8 @@ func recordPage(in recordInput) props.TenantPage {
 		Can: in.Can, Domains: []props.TenantDomain{}, Operators: []props.TenantOperator{},
 		Profile: profileProps(in.Profile), ProfileForm: in.ProfileForm, ProfileEmpty: in.Profile.Empty(), AddressLines: addressLines(in.Profile),
 		StatusOptions: in.StatusOptions, OldHost: in.OldHost, OwnerName: in.OwnerName, OwnerEmail: in.OwnerEmail, OwnerReady: in.OwnerReady,
-		OwnerInvitationReady: in.OwnerInvitationReady,
-		Owner:                in.Owner, OwnerUnavailable: in.OwnerUnavailable,
+		OwnerInvitationReady: in.OwnerInvitationReady, LinkReveal: in.LinkReveal,
 		Checks: in.Checks, ChecksTotal: len(in.Checks), DatabaseAlerts: in.DatabaseAlerts,
-	}
-	if in.OwnerPassword != "" && in.Owner != nil {
-		page.OneTimeReveal = &props.OneTimeReveal{Name: in.Owner.Name, Email: in.Owner.Email, Value: in.OwnerPassword}
 	}
 	for _, domain := range in.Details.Domains {
 		page.Domains = append(page.Domains, props.TenantDomain{Host: domain.Host, Primary: domain.Primary})
@@ -71,7 +66,10 @@ func recordPage(in recordInput) props.TenantPage {
 	}
 	page.Live = len(in.Checks) > 0 && page.ChecksDone == len(in.Checks)
 	page.Editable = page.Can.Update && !page.Busy && !page.Archived
-	page.OwnerInvitationReady = page.OwnerInvitationReady && page.Can.ProvisionOwner && page.OwnerReady && page.Tab == "people"
+	page.OwnerInvitationReady = page.OwnerInvitationReady && page.Can.ManageOwners && page.OwnerReady && page.Tab == "people"
+	if page.OwnerInvitationReady {
+		page.Owners = in.Owners
+	}
 	if page.LicenseStatus == "" {
 		page.LicenseStatus = domain.LicenseActive
 	}

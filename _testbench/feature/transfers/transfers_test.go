@@ -66,7 +66,7 @@ func TestMoveStartedFromThePageDispatchesRegisteredJob(t *testing.T) {
 		platform.JSON("GET", "/api/admin/tenants", nil, 200)
 		operator = 41
 	} else {
-		platform.Login("platform@example.test", password)
+		platform = fixture.SignIn(t, app, "localhost", "platform@example.test", password)
 		operator = featuretest.ID(platform.JSON("GET", "/api/me", nil, 200)["data"])
 	}
 	// The one-second deadline exercises enqueueing a move, not schema setup.
@@ -74,11 +74,14 @@ func TestMoveStartedFromThePageDispatchesRegisteredJob(t *testing.T) {
 	if operator == 0 {
 		t.Fatal("missing fixture operator")
 	}
-	manage, err := facades.Resolve[*usecases.Manage](providers.ManageBinding)
+	admin, err := facades.Resolve[*usecases.Administration](providers.AdministrationBinding)
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := manage.Create(t.Context(), "Northwind", "northwind", operator)
+	// The operator creates the tenant as itself (ADR-23 R59.8.2) through
+	// the one creation use case (R62.3).
+	asOperator := scope.WithActor(scope.WithTenant(t.Context(), 0), scope.Actor{ID: scope.ActorID(operator), Kind: scope.User})
+	created, _, err := admin.Create(asOperator, usecases.TenantInput{Name: "Northwind", Slug: "northwind", Host: "northwind.example.test", OperatorID: operator})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,8 +164,11 @@ func TestMoveStartedFromThePageDispatchesRegisteredJob(t *testing.T) {
 		t.Fatalf("unexpected transfer handler: %T", definition.Handle)
 	}
 	jobContext := scope.WithActor(t.Context(), scope.Actor{ID: scope.ActorID(operator), Kind: scope.User})
-	if app.MakeGate().WithContext(jobContext).Allows("tenancy.databases.transfer", nil) {
-		t.Fatal("a restored actor without a credential must not authenticate at the request Gate")
+	// A job carries its dispatcher's actor and re-checks it through authz
+	// (ADR-23 R41, R59.7.4 point 5; ADR-24 R65): the Gate answers for the
+	// carried actor's grants, not for a request credential.
+	if !app.MakeGate().WithContext(jobContext).Allows("tenancy.databases.transfer", nil) {
+		t.Fatal("the carried actor's grant was not honoured at the Gate")
 	}
 	zero := scope.WithActor(t.Context(), scope.Actor{Kind: scope.User})
 	if err := handle(zero, payload); errs.KindOf(err) != errs.Forbidden || connection() != "sqlite" {
@@ -170,9 +176,15 @@ func TestMoveStartedFromThePageDispatchesRegisteredJob(t *testing.T) {
 	}
 	if synthetic {
 		identity, _ := fixture.Synthetic(t)
-		// Removing the fixture principal removes all of its grants; the
-		// already-dispatched request must still be rejected by the checker.
-		identity.DeleteLandlord(operator)
+		// Deactivating the fixture principal takes all of its grants'
+		// effect away; the already-dispatched request must still be
+		// rejected by the checker.
+		if err := identity.Deactivate(scope.WithTenant(t.Context(), 0), scope.ActorID(operator)); err != nil {
+			t.Fatal(err)
+		}
+		if app.MakeGate().WithContext(jobContext).Allows("tenancy.databases.transfer", nil) {
+			t.Fatal("a deactivated carried actor was allowed at the Gate")
+		}
 		if err := handle(jobContext, payload); errs.KindOf(err) != errs.Forbidden || connection() != "sqlite" {
 			t.Fatalf("revoked requester was not permanently denied before transfer: %v", err)
 		}

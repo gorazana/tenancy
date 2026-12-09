@@ -2,7 +2,6 @@ package repositories
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/goravel/framework/contracts/database/orm"
@@ -74,18 +73,18 @@ func (r *Tenants) TenantDetails(ctx context.Context, id uint) (contracts.TenantD
 		return result, err
 	}
 	if len(operatorIDs) > 0 {
-		if r.accounts == nil {
-			return result, errors.New("tenancy requires the landlord account directory capability")
-		}
 		// One batch preserves membership order, includes suspended operators for
 		// administration, and omits deleted accounts without touching auth data.
-		accounts, err := r.accounts.LandlordAccountsByID(ctx, operatorIDs)
+		// Without security.accounts, operators are listed by id only.
+		accounts, bound, err := r.operators(ctx, operatorIDs)
 		if err != nil {
 			return result, err
 		}
 		for _, userID := range operatorIDs {
-			if account, ok := accounts[userID]; ok && account.ID == userID {
+			if account, ok := accounts[userID]; ok {
 				result.Operators = append(result.Operators, domain.Operator{UserID: userID, Name: account.Name, Email: account.Email})
+			} else if !bound {
+				result.Operators = append(result.Operators, domain.Operator{UserID: userID})
 			}
 		}
 	}

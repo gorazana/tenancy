@@ -3,15 +3,13 @@ package usecases
 import (
 	"context"
 	"errors"
-
-	corecontracts "github.com/gorazana/core/contracts"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
 
 type SnapshotStorage interface {
-	Snapshot(context.Context, func(corecontracts.TenantSnapshotReader) error) error
+	Snapshot(context.Context, func(contracts.TenantSnapshotReader) error) error
 }
 
 // Snapshots is the Tenancy-owned operator boundary. Tenant availability and
@@ -24,9 +22,9 @@ type Snapshots struct {
 	Storage SnapshotStorage
 }
 
-var _ corecontracts.TenantSnapshots = Snapshots{}
+var _ contracts.TenantSnapshots = Snapshots{}
 
-func (s Snapshots) Capture(ctx context.Context, tenantID uint, consume func(context.Context, corecontracts.TenantSnapshotReader) error) error {
+func (s Snapshots) Capture(ctx context.Context, tenantID uint, consume func(context.Context, contracts.TenantSnapshotReader) error) error {
 	if tenantID == 0 || consume == nil {
 		return domain.ErrInvalid
 	}
@@ -62,5 +60,5 @@ func (s Snapshots) Capture(ctx context.Context, tenantID uint, consume func(cont
 		return errors.New("tenant snapshot storage is unavailable")
 	}
 	scoped := contracts.WithStore(kernelscope.WithTenant(ctx, kernelscope.TenantID(tenant.ID)), tenant.Connection)
-	return s.Storage.Snapshot(scoped, func(reader corecontracts.TenantSnapshotReader) error { return consume(scoped, reader) })
+	return s.Storage.Snapshot(scoped, func(reader contracts.TenantSnapshotReader) error { return consume(scoped, reader) })
 }

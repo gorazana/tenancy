@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	coredomain "github.com/gorazana/core/domain"
+	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
 )
@@ -18,21 +18,21 @@ const PlatformSiteSlug = "platform-site"
 // platformSiteLock serializes setting up the reserved tenant.
 const platformSiteLock = "tenancy:platform-site"
 
-// PlatformSite implements corecontracts.PlatformSiteTenants: the reserved
+// PlatformSite implements contracts.PlatformSiteTenants: the reserved
 // internal tenant that holds the landlord's public site (CMS-PLAT-01). It is
 // created through the same administration path as any tenant (shared store,
 // migrated, permission catalogues installed) and marked with
 // domain.PurposePlatformSite in the landlord tenants table.
 type PlatformSite struct {
-	admin      *Administration
-	purposes   contracts.PurposeTenants
-	operations *Operations
+	admin    *Administration
+	purposes contracts.PurposeTenants
+	tenants  *Tenants
 }
 
-var _ corecontracts.PlatformSiteTenants = (*PlatformSite)(nil)
+var _ contracts.PlatformSiteTenants = (*PlatformSite)(nil)
 
-func NewPlatformSite(admin *Administration, purposes contracts.PurposeTenants, operations *Operations) *PlatformSite {
-	return &PlatformSite{admin: admin, purposes: purposes, operations: operations}
+func NewPlatformSite(admin *Administration, purposes contracts.PurposeTenants, tenants *Tenants) *PlatformSite {
+	return &PlatformSite{admin: admin, purposes: purposes, tenants: tenants}
 }
 
 // PlatformSiteTenant returns the reserved tenant's ID, or 0 when none exists.
@@ -68,7 +68,7 @@ func (p *PlatformSite) EnsurePlatformSiteTenant(ctx context.Context, operatorID 
 // warning: setUp still runs and the warning is returned with the ID. Any
 // other failure stops before or inside setUp and is returned.
 func (p *PlatformSite) SetUpPlatformSite(ctx context.Context, operatorID uint, name string, setUp func(scoped context.Context) error) (uint, error) {
-	if operatorID == 0 || setUp == nil || p.operations == nil {
+	if operatorID == 0 || setUp == nil || p.tenants == nil {
 		return 0, domain.ErrInvalid
 	}
 	ctx, release, err := p.admin.locks.Acquire(ctx, platformSiteLock, true)
@@ -80,7 +80,7 @@ func (p *PlatformSite) SetUpPlatformSite(ctx context.Context, operatorID uint, n
 	if id == 0 || (warning != nil && !errors.Is(warning, ErrPermissionsNotInstalled)) {
 		return id, warning
 	}
-	scoped, leave, err := p.operations.EnterTenant(ctx, id)
+	scoped, leave, err := p.tenants.Enter(ctx, kernelscope.TenantID(id))
 	if err != nil {
 		return id, err
 	}
@@ -110,7 +110,7 @@ func (p *PlatformSite) ensure(ctx context.Context, operatorID uint, name string)
 		if attempt > 1 {
 			slug = fmt.Sprintf("%s-%d", PlatformSiteSlug, attempt)
 		}
-		tenant, err = p.admin.Create(ctx, TenantInput{Name: name, Slug: slug, OwnerID: operatorID, LicenseStatus: domain.LicenseActive, Purpose: domain.PurposePlatformSite})
+		tenant, _, err = p.admin.Create(ctx, TenantInput{Name: name, Slug: slug, OperatorID: operatorID, LicenseStatus: domain.LicenseActive, Purpose: domain.PurposePlatformSite})
 		if !errors.Is(err, domain.ErrConflict) || tenant != nil {
 			break
 		}
@@ -147,5 +147,5 @@ func (p *PlatformSite) migrate(ctx context.Context, id uint) error {
 	if tenant.Status == domain.StatusMoving || tenant.PendingConnection != "" || tenant.CleanupConnection != "" {
 		return domain.ErrBusy
 	}
-	return p.admin.manage.storage.Migrate(ctx, tenant.Connection)
+	return p.admin.manage.storage.Prepare(ctx, tenant.Connection)
 }

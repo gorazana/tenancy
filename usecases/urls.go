@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/errs"
 	kernelscope "github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/tenancy/contracts"
 	"github.com/gorazana/tenancy/domain"
@@ -17,7 +17,7 @@ type URLs struct {
 	origin  domain.PublicOrigin
 }
 
-var _ corecontracts.TenantURLs = (*URLs)(nil)
+var _ contracts.TenantURLs = (*URLs)(nil)
 
 // NewURLs takes trusted application configuration, never an incoming Host or
 // forwarded header. Navigation and external delivery share PublicOrigin's
@@ -38,15 +38,21 @@ func (s *URLs) URL(ctx context.Context, path string) (string, error) {
 	scope := kernelscope.From(ctx)
 	store, selected := contracts.Store(ctx)
 	if scope.Tenant == 0 || !selected || s == nil || s.tenants == nil || !s.origin.Valid() {
-		return "", corecontracts.ErrTenantUnavailable
+		return "", urlUnavailable()
 	}
 	details, err := s.tenants.TenantDetails(ctx, uint(scope.Tenant))
 	if err != nil || details.Tenant.ID != uint(scope.Tenant) || details.Tenant.Connection != store || details.Tenant.CheckAccessAt(time.Now().UTC()) != nil {
-		return "", corecontracts.ErrTenantUnavailable
+		return "", urlUnavailable()
 	}
 	host, ok := domain.CanonicalHost(details.Domains)
 	if !ok {
-		return "", corecontracts.ErrTenantUnavailable
+		return "", urlUnavailable()
 	}
 	return s.origin.URL(host, path)
+}
+
+// urlUnavailable refuses a URL for a context without an entered, usable
+// tenant or a tenant without a domain; callers fail closed.
+func urlUnavailable() error {
+	return errs.New(errs.Unavailable, "tenancy.urls.unavailable", "core.errors.unavailable")
 }

@@ -86,7 +86,7 @@ type retainedResolved struct {
 
 type retainedCatalogue struct {
 	tables     map[string]bool
-	signatures map[string]bool // tenant_migrations rows, read only when requested
+	signatures map[string]bool // core_scoped_migrations rows, read only when requested
 	err        error
 }
 
@@ -198,14 +198,14 @@ func (i *RetainedTableInspector) InspectTables(ctx context.Context, request modu
 	return results, ctx.Err()
 }
 
-// retainedSignatures reads the store's tenant_migrations signatures; a store
+// retainedSignatures reads the store's core_scoped_migrations signatures; a store
 // without that table records none.
 func retainedSignatures(ctx context.Context, tx *sql.Tx, profile database.Config, tables map[string]bool) (map[string]bool, error) {
 	out := map[string]bool{}
-	if !tables[profile.Prefix+"tenant_migrations"] {
+	if !tables[profile.Prefix+scopedMigrations] {
 		return out, nil
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT signature FROM "+connection{config: profile}.table("tenant_migrations"))
+	rows, err := tx.QueryContext(ctx, "SELECT signature FROM "+connection{config: profile}.table(scopedMigrations))
 	if err != nil {
 		return nil, err
 	}
